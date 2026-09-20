@@ -4,8 +4,14 @@ import { authAPI, profileAPI } from '../services/api';
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(null);       // { id, email, username, is_premium, has_profile }
-  const [profile, setProfile] = useState(null);  // Profile completo (display_name, bio, etc.)
+  const [user, setUser] = useState(() => {
+    const saved = localStorage.getItem('auth_user');
+    return saved ? JSON.parse(saved) : null;
+  });
+  const [profile, setProfile] = useState(() => {
+    const saved = localStorage.getItem('auth_profile');
+    return saved ? JSON.parse(saved) : null;
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -16,11 +22,13 @@ export function AuthProvider({ children }) {
     try {
       const { data } = await profileAPI.getMe();
       setProfile(data);
+      localStorage.setItem('auth_profile', JSON.stringify(data));
       return data;
     } catch (err) {
       // Profile pode não existir ainda (primeiro login)
       if (err.response?.status === 404) {
         setProfile(null);
+        localStorage.removeItem('auth_profile');
       }
       return null;
     }
@@ -35,16 +43,28 @@ export function AuthProvider({ children }) {
           // Busca dados do usuário usando o token armazenado
           const { data: userData } = await authAPI.getMe();
           setUser(userData);
+          localStorage.setItem('auth_user', JSON.stringify(userData));
 
           // Tenta carregar o perfil completo também
           await loadProfile();
-        } catch {
-          // Token inválido/expirado — limpa tudo
-          localStorage.removeItem('access_token');
-          localStorage.removeItem('refresh_token');
-          setUser(null);
-          setProfile(null);
+        } catch (error) {
+          // Apenas apaga os tokens se o erro for definitivamente de autenticação (401/403)
+          // Se for erro de rede (undefined status), mantém os tokens e o cache local
+          if (error.response?.status === 401 || error.response?.status === 403 || error.response?.status === 400) {
+            localStorage.removeItem('access_token');
+            localStorage.removeItem('refresh_token');
+            localStorage.removeItem('auth_user');
+            localStorage.removeItem('auth_profile');
+            setUser(null);
+            setProfile(null);
+          }
         }
+      } else {
+        // Se não tem token, garante que o cache também é limpo
+        setUser(null);
+        setProfile(null);
+        localStorage.removeItem('auth_user');
+        localStorage.removeItem('auth_profile');
       }
       setLoading(false);
     };
@@ -62,6 +82,7 @@ export function AuthProvider({ children }) {
 
       // Seta dados do usuário retornados pelo JWT customizado
       setUser(data.user);
+      localStorage.setItem('auth_user', JSON.stringify(data.user));
 
       // Carrega perfil completo
       await loadProfile();
@@ -96,6 +117,8 @@ export function AuthProvider({ children }) {
   const logout = () => {
     localStorage.removeItem('access_token');
     localStorage.removeItem('refresh_token');
+    localStorage.removeItem('auth_user');
+    localStorage.removeItem('auth_profile');
     setUser(null);
     setProfile(null);
   };

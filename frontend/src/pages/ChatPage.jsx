@@ -5,6 +5,11 @@ import { matchingAPI, chatAPI } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import ProfilePreviewModal from '../components/profile/ProfilePreviewModal';
 
+// Cache global para carregar o chat instantaneamente
+let cachedMatch = null;
+let cachedMessages = [];
+let cachedReadMap = {};
+
 // Formata data ISO para HH:mm
 function formatTime(isoString) {
   if (!isoString) return '';
@@ -44,15 +49,15 @@ function getLastActiveText(lastLogin) {
 }
 
 export default function ChatPage() {
-  const [match, setMatch] = useState(null);
-  const [messages, setMessages] = useState([]);
+  const [match, setMatch] = useState(cachedMatch);
+  const [messages, setMessages] = useState(cachedMessages);
   const [newMessage, setNewMessage] = useState('');
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(!cachedMatch);
   const [showUnmatchModal, setShowUnmatchModal] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const [isUnmatching, setIsUnmatching] = useState(false);
   // Mapa de msg_id -> is_read para atualizacao em tempo real
-  const [readMap, setReadMap] = useState({});
+  const [readMap, setReadMap] = useState(cachedReadMap);
   // Controla se o outro usuario esta digitando
   const [isOtherTyping, setIsOtherTyping] = useState(false);
   const typingTimerRef = useRef(null);
@@ -109,14 +114,17 @@ export default function ChatPage() {
         if (data && data.id) {
           if (!isMounted) return;
           setMatch(data);
+          cachedMatch = data;
 
           try {
             const msgsRes = await chatAPI.getMessages(data.id);
             if (msgsRes.data && isMounted) {
               setMessages(msgsRes.data);
+              cachedMessages = msgsRes.data;
               const initialReadMap = {};
               msgsRes.data.forEach(m => { initialReadMap[m.id] = m.is_read; });
               setReadMap(initialReadMap);
+              cachedReadMap = initialReadMap;
             }
           } catch (e) {
             console.error('Error loading messages:', e);
@@ -178,17 +186,37 @@ export default function ChatPage() {
       const data = JSON.parse(event.data);
 
       if (data.type === 'chat_message') {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: data.msg_id || Date.now(),
-            content: data.message,
-            sender_id: data.sender_id,
-            sender_name: data.sender_name,
-            created_at: data.created_at || new Date().toISOString(),
-            is_read: false,
-          },
-        ]);
+        setMessages((prev) => {
+          // Se for minha mensagem, atualiza a mensagem pendente (otimista)
+          if (data.sender_id === profile?.user_id) {
+            const pendingIndex = prev.findIndex(m => m.is_pending && m.content === data.message);
+            if (pendingIndex !== -1) {
+              const newMsgs = [...prev];
+              newMsgs[pendingIndex] = {
+                ...newMsgs[pendingIndex],
+                is_pending: false,
+                id: data.msg_id || newMsgs[pendingIndex].id,
+                created_at: data.created_at || newMsgs[pendingIndex].created_at,
+              };
+              cachedMessages = newMsgs;
+              return newMsgs;
+            }
+          }
+
+          const newMsgs = [
+            ...prev,
+            {
+              id: data.msg_id || Date.now(),
+              content: data.message,
+              sender_id: data.sender_id,
+              sender_name: data.sender_name,
+              created_at: data.created_at || new Date().toISOString(),
+              is_read: false,
+            },
+          ];
+          cachedMessages = newMsgs;
+          return newMsgs;
+        });
         if (data.msg_id) {
           setReadMap(prev => ({ ...prev, [data.msg_id]: false }));
         }
@@ -243,13 +271,35 @@ export default function ChatPage() {
   const sendMessage = (e) => {
     e.preventDefault();
     if (!newMessage.trim() || !wsRef.current) return;
+    
+    const messageText = newMessage.trim();
+    
+    // Mensagem otimista na tela imediatamente
+    const tempId = 'temp-' + Date.now();
+    const optimisticMsg = {
+      id: tempId,
+      content: messageText,
+      sender_id: profile?.user_id,
+      sender_name: profile?.display_name || profile?.username,
+      created_at: new Date().toISOString(),
+      is_read: false,
+      is_pending: true,
+    };
+    
+    setMessages(prev => {
+      const newMsgs = [...prev, optimisticMsg];
+      cachedMessages = newMsgs;
+      return newMsgs;
+    });
+
     if (wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ message: newMessage.trim() }));
+      wsRef.current.send(JSON.stringify({ message: messageText }));
       // Corta o digitando assim que envia
       wsRef.current.send(JSON.stringify({ type: 'typing', is_typing: false }));
       setNewMessage('');
       clearTimeout(sendTypingTimerRef.current);
       sendTypingTimerRef.current = null;
+      scrollToBottom();
     }
   };
 
@@ -400,7 +450,7 @@ export default function ChatPage() {
                   isLastInGroup ? 'mb-3' : 'mb-0.5'
                 } animate-fade-in`}
               >
-                <div className={`max-w-[75%] flex flex-col ${isMine ? 'items-end' : 'items-start'}`}>
+                <div className={`max-w-[75%] flex flex-col ${isMine ? 'items-end' : 'items-start'} ${msg.is_pending ? 'opacity-60' : ''}`}>
                   <div
                     className={`px-5 py-3 text-sm leading-relaxed shadow-lg ${
                       isMine
@@ -416,11 +466,14 @@ export default function ChatPage() {
                   </div>
 
                   {isLastInGroup && (
-                    <div className={`flex items-center gap-1 mt-1 ${isMine ? 'flex-row-reverse' : ''}`}>
+                    <div className={`flex items-center gap-1.5 mt-1 ${isMine ? 'flex-row-reverse' : ''}`}>
+                      {msg.is_pending && (
+                        <Loader2 className="w-3 h-3 animate-spin text-purple-400" />
+                      )}
                       <span className="text-[11px] text-gray-600">
                         {formatTime(msg.created_at)}
                       </span>
-                      {isMine && (
+                      {isMine && !msg.is_pending && (
                         wasRead ? (
                           <CheckCheck className="w-3.5 h-3.5 text-purple-400" />
                         ) : (

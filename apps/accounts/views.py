@@ -4,8 +4,8 @@ from rest_framework.views import APIView
 from rest_framework.throttling import ScopedRateThrottle
 from django.contrib.auth import get_user_model
 import mimetypes
-from .models import Profile, ProfilePhoto, ProfilePrompt
-from .serializers import UserSerializer, ProfileSerializer, ProfilePhotoSerializer, ProfilePromptSerializer
+from .models import Profile, ProfilePhoto, ProfilePrompt, DeviceToken
+from .serializers import UserSerializer, ProfileSerializer, ProfilePhotoSerializer, ProfilePromptSerializer, DeviceTokenSerializer
 
 User = get_user_model()
 
@@ -217,3 +217,41 @@ class DeleteAccountView(APIView):
 
         user.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class DeviceTokenView(APIView):
+    """Registra ou atualiza o token de push notification do dispositivo."""
+    permission_classes = (permissions.IsAuthenticated,)
+
+    def post(self, request):
+        token = request.data.get('token')
+        platform = request.data.get('platform')
+
+        if not token or not platform:
+            return Response(
+                {"error": "token e platform são obrigatórios."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if platform not in ('android', 'ios'):
+            return Response(
+                {"error": "platform deve ser 'android' ou 'ios'."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Upsert: se o token já existe (mesmo dispositivo, outro usuário),
+        # reatribui para o usuário atual
+        device_token, created = DeviceToken.objects.update_or_create(
+            token=token,
+            defaults={
+                'user': request.user,
+                'platform': platform,
+                'is_active': True,
+            }
+        )
+
+        serializer = DeviceTokenSerializer(device_token)
+        return Response(
+            serializer.data,
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK
+        )

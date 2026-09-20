@@ -7,7 +7,7 @@ from rest_framework_simplejwt.views import (
 from .serializers import CustomTokenObtainPairSerializer
 from .views import (
     RegisterView, ProfileView, ProfilePhotoUploadView, ProfilePhotoUpdateDeleteView, ProfilePhotoReorderView, MeView,
-    ChangePasswordView, DeleteAccountView, ProfilePromptListCreateView, ProfilePromptDetailView
+    ChangePasswordView, DeleteAccountView, ProfilePromptListCreateView, ProfilePromptDetailView, DeviceTokenView
 )
 
 class CustomTokenObtainPairView(TokenObtainPairView):
@@ -38,4 +38,7 @@ urlpatterns = [
     # Segurança
     path('profile/change-password/', ChangePasswordView.as_view(), name='change_password'),
     path('profile/delete-account/', DeleteAccountView.as_view(), name='delete_account'),
+    
+    # Push Notifications
+    path('device-token/', DeviceTokenView.as_view(), name='device_token'),
 ]

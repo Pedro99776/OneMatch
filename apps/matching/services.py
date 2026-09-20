@@ -140,6 +140,32 @@ class MatchService:
                 import logging
                 logging.getLogger(__name__).warning(f"Failed to send notification: {e}")
             
+            # 6. Envia Push Notification via FCM para ambos os usuários
+            try:
+                from apps.notifications.services import send_push_to_user
+                
+                # Busca os nomes para personalizar a notificação
+                from_name = from_user.profile.display_name or from_user.username
+                to_name = to_user.profile.display_name or to_user.username
+                
+                push_data = {'type': 'match_created', 'match_id': str(match.id)}
+                
+                send_push_to_user(
+                    from_user,
+                    'Novo Match! 💜',
+                    f'Você e {to_name} deram match! Comece a conversar agora.',
+                    data=push_data,
+                )
+                send_push_to_user(
+                    to_user,
+                    'Novo Match! 💜',
+                    f'Você e {from_name} deram match! Comece a conversar agora.',
+                    data=push_data,
+                )
+            except Exception as e:
+                import logging
+                logging.getLogger(__name__).warning(f"Failed to send push notification: {e}")
+            
             return {
                 "success": True,
                 "message": "É um Match!",

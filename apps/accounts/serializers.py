@@ -1,7 +1,7 @@
 from rest_framework import serializers
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from django.contrib.auth import get_user_model
-from .models import Profile, ProfilePhoto, ProfilePrompt
+from .models import Profile, ProfilePhoto, ProfilePrompt, DeviceToken
 
 User = get_user_model()
 
@@ -83,3 +83,9 @@ class ProfileSerializer(serializers.ModelSerializer):
             'filter_religion', 'filter_politics'
         )
         read_only_fields = ('has_active_match', 'user_id')
+
+
+class DeviceTokenSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = DeviceToken
+        fields = ('id', 'token', 'platform')

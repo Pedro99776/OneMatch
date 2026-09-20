@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { MapPin, Loader2, LocateFixed, ChevronDown, ChevronUp } from 'lucide-react';
-import { reverseGeocode } from '../../services/geocoding';
+import { reverseGeocode, forwardGeocode } from '../../services/geocoding';
 import { educationOptions, religionOptions, politicsOptions } from '../../data/choices';
 import { useToast } from '../../contexts/ToastContext';
 import RangeSlider from '../RangeSlider';
@@ -8,13 +8,54 @@ import RangeSlider from '../RangeSlider';
 export default function StepFilters({ formData, setFormData }) {
   const [isLocating, setIsLocating] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [states, setStates] = useState([]);
+  const [cities, setCities] = useState([]);
   const toast = useToast();
+
+  useEffect(() => {
+    fetch('https://servicodados.ibge.gov.br/api/v1/localidades/estados?orderBy=nome')
+      .then(res => res.json())
+      .then(data => setStates(data))
+      .catch(err => console.error("Erro ao buscar estados", err));
+  }, []);
+
+  useEffect(() => {
+    if (!formData.state) return;
+    const selectedState = states.find(s => s.sigla === formData.state);
+    // Even if we don't find it immediately in the array (e.g., initial load), we should fetch cities if we can.
+    // The IBGE API actually accepts the UF sigla as well! Let's just use formData.state.
+    fetch(`https://servicodados.ibge.gov.br/api/v1/localidades/estados/${formData.state}/municipios?orderBy=nome`)
+      .then(res => res.json())
+      .then(data => setCities(data))
+      .catch(err => console.error("Erro ao buscar cidades", err));
+  }, [formData.state]);
 
   const isMinAgeError = formData.min_age_preference && (formData.min_age_preference < 18 || formData.min_age_preference > 99);
   const isMaxAgeError = formData.max_age_preference && (formData.max_age_preference < 18 || formData.max_age_preference > 99);
 
   const handleChange = (e) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
+  };
+
+  const handleStateChange = (e) => {
+    const newState = e.target.value;
+    setFormData({ ...formData, state: newState, city: '', latitude: null, longitude: null });
+  };
+
+  const handleCityChange = async (e) => {
+    const newCity = e.target.value;
+    setFormData(prev => ({ ...prev, city: newCity }));
+    
+    // Apenas busca as coordenadas se a cidade digitada existir na lista do estado
+    const isValidCity = cities.find(c => c.nome.toLowerCase() === newCity.toLowerCase());
+    if (isValidCity) {
+      setIsLocating(true);
+      const coords = await forwardGeocode(newCity, formData.state);
+      if (coords) {
+        setFormData(prev => ({ ...prev, city: newCity, latitude: coords.latitude, longitude: coords.longitude }));
+      }
+      setIsLocating(false);
+    }
   };
 
   const handleMultiSelect = (name, value) => {
@@ -68,31 +109,41 @@ export default function StepFilters({ formData, setFormData }) {
         
         <div className="grid grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs font-medium text-gray-500 uppercase mb-1.5">Cidade</label>
-            <div className="relative">
-              <MapPin className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
-              <input
-                type="text"
-                name="city"
-                value={formData.city}
-                onChange={handleChange}
-                placeholder="Sua cidade"
-                className="input-field !pl-10 text-sm"
-                required
-              />
-            </div>
-          </div>
-          <div>
             <label className="block text-xs font-medium text-gray-500 uppercase mb-1.5">Estado</label>
-            <input
-              type="text"
+            <select
               name="state"
               value={formData.state}
-              onChange={handleChange}
-              placeholder="Ex: SP"
-              className="input-field text-sm"
+              onChange={handleStateChange}
+              className="input-field text-sm appearance-none"
               required
-            />
+            >
+              <option value="" disabled>Selecione</option>
+              {states.map(s => <option key={s.id} value={s.sigla}>{s.nome} ({s.sigla})</option>)}
+              {formData.state && !states.find(s => s.sigla === formData.state) && (
+                <option value={formData.state}>{formData.state}</option>
+              )}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-500 uppercase mb-1.5">Cidade</label>
+            <div className="relative">
+              <MapPin className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500 pointer-events-none" />
+              <input
+                type="text"
+                list="cities-datalist"
+                name="city"
+                value={formData.city || ''}
+                onChange={handleCityChange}
+                placeholder={formData.state ? "Digite o nome da cidade" : "Selecione o estado primeiro"}
+                className="input-field !pl-10 text-sm"
+                disabled={!formData.state}
+                required
+                autoComplete="off"
+              />
+              <datalist id="cities-datalist">
+                {cities.map(c => <option key={c.id} value={c.nome} />)}
+              </datalist>
+            </div>
           </div>
         </div>
 

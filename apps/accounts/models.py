@@ -1,6 +1,7 @@
 from django.contrib.auth.models import AbstractUser
 from django.db import models
 from django.utils.translation import gettext_lazy as _
+from django.utils import timezone
 
 class CustomUser(AbstractUser):
     """Usuário customizado com campos extras para o OneMatch"""
@@ -96,4 +97,27 @@ class ProfilePrompt(models.Model):
 
     def __str__(self):
         return f"Prompt de {self.profile.display_name}: {self.question[:40]}"
+
+
+class DeviceToken(models.Model):
+    """Token de push notification (FCM/APNs) do dispositivo do usuário"""
+    PLATFORM_CHOICES = [
+        ('android', 'Android'),
+        ('ios', 'iOS'),
+    ]
+
+    user = models.ForeignKey(CustomUser, on_delete=models.CASCADE, related_name='device_tokens')
+    token = models.TextField(unique=True)
+    platform = models.CharField(max_length=10, choices=PLATFORM_CHOICES)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=['user', 'is_active']),
+        ]
+
+    def __str__(self):
+        return f"Token {self.platform} de {self.user.email} ({'ativo' if self.is_active else 'inativo'})"
 

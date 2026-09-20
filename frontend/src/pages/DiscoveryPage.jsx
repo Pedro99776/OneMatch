@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Heart, X, MapPin, Sparkles, Loader2, RefreshCw, User, Info, ArrowLeft, MessageCircle, SlidersHorizontal, Save } from 'lucide-react';
 import { discoveryAPI, matchingAPI } from '../services/api';
@@ -15,11 +15,19 @@ let cachedCurrentIndex = 0;
 let cacheTimestamp = 0;
 const CACHE_TTL = 10 * 60 * 1000; // 10 minutos
 
+// Cache global de imagens precarregadas (persiste entre re-renders)
+const imageCache = new Map(); // url -> 'loading' | 'ready' | 'error'
+
 export default function DiscoveryPage() {
   const [profiles, setProfiles] = useState(cachedProfiles);
   const [currentIndex, setCurrentIndex] = useState(cachedCurrentIndex);
   const [isLoading, setIsLoading] = useState(cachedProfiles.length === 0);
+  const [isFetchingMore, setIsFetchingMore] = useState(false);
+  const [hasMoreProfiles, setHasMoreProfiles] = useState(true);
   const [isLiking, setIsLiking] = useState(false);
+  const [matchLocked, setMatchLocked] = useState(false); // Trava likes no client quando match é detectado
+  const likeQueueRef = useRef(false); // Impede likes simultâneos ao servidor
+  const reloadGuardRef = useRef(false); // Anti-loop infinito no loadFeed
   const [swipeDirection, setSwipeDirection] = useState(null);
   const [showMatch, setShowMatch] = useState(null);
   const [showFullProfile, setShowFullProfile] = useState(false);
@@ -86,17 +94,26 @@ export default function DiscoveryPage() {
       return;
     }
 
+    // Anti-loop: impede chamadas consecutivas
+    if (reloadGuardRef.current) return;
+    reloadGuardRef.current = true;
+    setTimeout(() => { reloadGuardRef.current = false; }, 5000);
+
     setIsLoading(true);
     try {
       const { data } = await discoveryAPI.getFeed();
       const newProfiles = Array.isArray(data) ? data : data.results || [];
       setProfiles(newProfiles);
       setCurrentIndex(0);
+      setHasMoreProfiles(newProfiles.length > 0);
       
       // Atualiza o cache
       cachedProfiles = newProfiles;
       cachedCurrentIndex = 0;
       cacheTimestamp = Date.now();
+
+      // Precarrega imagens do novo batch
+      preloadProfileImages(newProfiles, 0);
     } catch (err) {
       console.error('Error loading feed:', err);
     } finally {
@@ -104,11 +121,84 @@ export default function DiscoveryPage() {
     }
   }, []);
 
+  const fetchMoreProfiles = useCallback(async () => {
+    if (isFetchingMore || !hasMoreProfiles) return;
+    setIsFetchingMore(true);
+    try {
+      const { data } = await discoveryAPI.getFeed();
+      const newProfiles = Array.isArray(data) ? data : data.results || [];
+      
+      if (newProfiles.length === 0) {
+        setHasMoreProfiles(false);
+      } else {
+        setProfiles(prev => {
+          const existingIds = new Set(prev.map(p => p.user_id));
+          const uniqueNew = newProfiles.filter(p => !existingIds.has(p.user_id));
+          if (uniqueNew.length > 0) {
+            const updated = [...prev, ...uniqueNew];
+            cachedProfiles = updated;
+            // Precarrega imagens dos novos perfis
+            preloadProfileImages(updated, prev.length);
+            return updated;
+          }
+          // Se o servidor retornou perfis mas todos são duplicados (já estão na tela),
+          // paramos de buscar para evitar loop infinito
+          setTimeout(() => setHasMoreProfiles(false), 0);
+          return prev;
+        });
+      }
+    } catch (err) {
+      console.error('Error fetching more profiles:', err);
+    } finally {
+      setIsFetchingMore(false);
+    }
+  }, [isFetchingMore, hasMoreProfiles]);
+
+  // Pré-carrega TODAS as fotos de um slice de perfis no cache global
+  const preloadProfileImages = (allProfiles, startFrom) => {
+    const toPreload = allProfiles.slice(startFrom, startFrom + 8);
+    toPreload.forEach(p => {
+      if (p.photos && p.photos.length > 0) {
+        p.photos.forEach(photo => {
+          if (photo.image && !imageCache.has(photo.image)) {
+            imageCache.set(photo.image, 'loading');
+            const img = new window.Image();
+            img.onload = () => imageCache.set(photo.image, 'ready');
+            img.onerror = () => imageCache.set(photo.image, 'error');
+            img.src = photo.image;
+          }
+        });
+      }
+    });
+  };
+
+  // Triggers fetchMoreProfiles when nearing the end of the stack
+  useEffect(() => {
+    const remaining = profiles.length - currentIndex;
+    if (profiles.length > 0 && remaining <= 3 && remaining > 0 && hasMoreProfiles) {
+      fetchMoreProfiles();
+    }
+  }, [currentIndex, profiles.length, hasMoreProfiles, fetchMoreProfiles]);
+
+  // Se o feed acabar completamente, tenta recarregar UMA vez
+  useEffect(() => {
+    if (profiles.length > 0 && currentIndex >= profiles.length && !isLoading && !isFetchingMore) {
+      loadFeed(true);
+    }
+  }, [currentIndex, profiles.length, isLoading, isFetchingMore, loadFeed]);
+
   useEffect(() => {
     if (!profile?.has_active_match) {
       loadFeed();
     }
   }, [profile, loadFeed]);
+
+  // Preload contínuo: quando o currentIndex avança, pré-carrega os próximos 6
+  useEffect(() => {
+    if (profiles.length > 0) {
+      preloadProfileImages(profiles, currentIndex);
+    }
+  }, [profiles, currentIndex]);
 
   // WebSocket para notificações em tempo real (substitui o polling)
   useEffect(() => {
@@ -169,79 +259,95 @@ export default function DiscoveryPage() {
 
   const currentProfile = profiles[currentIndex];
 
+  // ═══════════════════════════════════════════════════
+  // LIKE OTIMISTA — Avança o card instantaneamente.
+  // O like é enviado ao servidor em background.
+  // Se resultar em match, mostra celebração por cima.
+  // SEGURANÇA: O backend permanece inalterado:
+  //   - select_for_update() garante atomicidade
+  //   - has_active_match impede matches duplicados
+  //   - Se o servidor retornar match, TRAVA os likes
+  //     no client imediatamente (matchLocked=true)
+  // ═══════════════════════════════════════════════════
   const handleLike = async (isSuperLike = false) => {
-    if (!currentProfile || isLiking) return;
-    setIsLiking(true);
-    setSwipeDirection('right');
+    if (!currentProfile || matchLocked) return;
+    // Impede duplo-tap enquanto a animação roda
+    if (likeQueueRef.current) return;
+    likeQueueRef.current = true;
+
+    // Captura os dados do perfil ANTES de avançar o card
+    const likedProfile = currentProfile;
+    const likedUserId = currentProfile.user_id;
 
     // Haptic feedback ao dar like (vibração leve)
     if (Capacitor.isNativePlatform()) {
       Haptics.impact({ style: ImpactStyle.Light }).catch(() => {});
     }
 
-    try {
-      // Usa user_id (não profile id) para identificar o destinatário do like
-      const { data } = await matchingAPI.giveLike(currentProfile.user_id, isSuperLike);
-
-      if (data.is_match) {
-        // Haptic feedback de match! (vibração forte de sucesso)
-        if (Capacitor.isNativePlatform()) {
-          Haptics.notification({ type: NotificationType.Success }).catch(() => {});
-        }
-        setTimeout(() => {
-          setSwipeDirection(null);
-          setShowMatch(currentProfile);
-          cachedCurrentIndex = currentIndex + 1; // atualiza o cache
-        }, 400);
-      } else {
-        setTimeout(() => {
-          setSwipeDirection(null);
-          setCurrentIndex((prev) => {
-            cachedCurrentIndex = prev + 1;
-            return prev + 1;
-          });
-        }, 400);
-      }
-    } catch (err) {
-      setSwipeDirection(null);
-      const code = err.response?.data?.code;
-      const serverMsg = err.response?.data?.message;
-
-      if (code === 'has_active_match') {
-        // Não deveria acontecer (feed já bloqueia), mas como segurança extra
-        navigate('/chat');
-      } else if (code === 'daily_limit') {
-        toast.error(serverMsg || 'Você atingiu o limite de likes por dia.');
-      } else if (code === 'target_unavailable' || code === 'generic_error' || err.response?.status === 409) {
-        // Erro genérico — não revela que o outro deu match com alguém
-        setCurrentIndex((prev) => prev + 1);
-      } else {
-        console.error('Error giving like:', err);
-        setCurrentIndex((prev) => prev + 1);
-      }
-    } finally {
-      setIsLiking(false);
-    }
-  };
-
-  const handlePass = async () => {
-    if (!currentProfile) return;
-    setSwipeDirection('left');
-    
-    try {
-      // Chama a API silenciosamente sem bloquear a UI
-      matchingAPI.givePass(currentProfile.user_id).catch(console.error);
-    } catch (err) {
-      console.error(err);
-    }
-
+    // 1. AVANÇA O CARD INSTANTANEAMENTE (otimista)
+    setSwipeDirection('right');
     setTimeout(() => {
       setSwipeDirection(null);
       setCurrentIndex((prev) => {
         cachedCurrentIndex = prev + 1;
         return prev + 1;
       });
-    }, 400);
+      // Libera a fila para o próximo like após a animação
+      likeQueueRef.current = false;
+    }, 300);
+
+    // 2. PROCESSA O LIKE EM BACKGROUND (não bloqueia a UI)
+    try {
+      const { data } = await matchingAPI.giveLike(likedUserId, isSuperLike);
+
+      if (data.is_match) {
+        // MATCH DETECTADO! Trava likes no client imediatamente
+        setMatchLocked(true);
+        likeQueueRef.current = true; // Impede qualquer like pendente
+
+        // Haptic feedback de match!
+        if (Capacitor.isNativePlatform()) {
+          Haptics.notification({ type: NotificationType.Success }).catch(() => {});
+        }
+
+        // Mostra a celebração do match por cima do card atual
+        setShowMatch(likedProfile);
+      }
+    } catch (err) {
+      const code = err.response?.data?.code;
+      const serverMsg = err.response?.data?.message;
+
+      if (code === 'has_active_match') {
+        // O servidor detectou que já temos match (pode ter sido criado por um like anterior)
+        setMatchLocked(true);
+        await loadProfile();
+        navigate('/chat');
+      } else if (code === 'daily_limit') {
+        toast.error(serverMsg || 'Você atingiu o limite de likes por dia.');
+      }
+      // Para target_unavailable e generic_error: o card já avançou, não precisa fazer nada.
+      // O like simplesmente não é registrado, mas o próximo card já está na tela.
+    }
+  };
+
+  const handlePass = () => {
+    if (!currentProfile || matchLocked) return;
+    if (likeQueueRef.current) return;
+    likeQueueRef.current = true;
+
+    // Envia pass ao servidor em background (fire-and-forget)
+    matchingAPI.givePass(currentProfile.user_id).catch(console.error);
+
+    // Avança o card instantaneamente
+    setSwipeDirection('left');
+    setTimeout(() => {
+      setSwipeDirection(null);
+      setCurrentIndex((prev) => {
+        cachedCurrentIndex = prev + 1;
+        return prev + 1;
+      });
+      likeQueueRef.current = false;
+    }, 300);
   };
 
   const handleMatchContinue = async () => {
@@ -482,7 +588,12 @@ export default function DiscoveryPage() {
             <Loader2 className="w-10 h-10 text-purple-400 animate-spin" />
             <p className="text-gray-400">Carregando perfis...</p>
           </div>
-        ) : !currentProfile || currentIndex >= profiles.length ? (
+        ) : currentIndex >= profiles.length && isFetchingMore ? (
+          <div className="flex flex-col items-center gap-4 animate-fade-in">
+            <Loader2 className="w-10 h-10 text-purple-400 animate-spin" />
+            <p className="text-gray-400">Buscando mais pessoas...</p>
+          </div>
+        ) : !currentProfile && !isLoading && !isFetchingMore ? (
           <div className="text-center animate-fade-in-up">
             <div className="w-20 h-20 rounded-full bg-[#1a1a2e] flex items-center justify-center mx-auto mb-6">
               <Sparkles className="w-10 h-10 text-purple-400" />
@@ -498,11 +609,11 @@ export default function DiscoveryPage() {
               </span>
             </button>
           </div>
-        ) : (
-          <div className="w-full max-w-sm h-[70vh] max-h-[650px] flex flex-col relative mb-4">
+        ) : currentProfile ? (
+          <div className="w-full max-w-sm h-[70svh] max-h-[650px] flex flex-col relative mb-4 mt-auto mb-auto">
             {/* Card */}
             <div
-              className={`relative w-full h-full rounded-3xl overflow-hidden bg-[#0a0a0f] shadow-[0_0_40px_rgba(139,92,246,0.1)] border border-white/5 transition-all duration-[400ms] ${
+              className={`force-dark relative w-full h-full rounded-3xl overflow-hidden bg-[#0a0a0f] shadow-[0_0_40px_rgba(139,92,246,0.1)] border border-white/5 transition-all duration-[400ms] ${
                 swipeDirection === 'right'
                   ? 'animate-[card-swipe-right_0.4s_ease-out_forwards]'
                   : swipeDirection === 'left'
@@ -601,7 +712,7 @@ export default function DiscoveryPage() {
               </div>
             </div>
           </div>
-        )}
+        ) : null}
 
         {/* Filters Modal */}
         {showFilters && (

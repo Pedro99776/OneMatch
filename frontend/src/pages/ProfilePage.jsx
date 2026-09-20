@@ -10,6 +10,7 @@ import { PROMPTS_LIST } from '../data/promptsList';
 import { useToast } from '../contexts/ToastContext';
 import RangeSlider from '../components/RangeSlider';
 import ProfilePreviewModal from '../components/profile/ProfilePreviewModal';
+import ThemeToggle from '../components/ThemeToggle';
 import { Geolocation } from '@capacitor/geolocation';
 import { Capacitor } from '@capacitor/core';
 
@@ -765,6 +766,21 @@ export default function ProfilePage() {
                   )}
               </div>
             </div>
+          </div>
+        </div>
+
+        <div className="card mb-6 overflow-hidden">
+          <div className="flex items-center justify-between p-6">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full bg-blue-500/10 flex items-center justify-center">
+                <Eye className="w-5 h-5 text-blue-400" />
+              </div>
+              <div>
+                <h3 className="font-semibold text-lg text-gray-100">Aparência</h3>
+                <p className="text-xs text-gray-500">Alternar tema claro/escuro</p>
+              </div>
+            </div>
+            <ThemeToggle />
           </div>
         </div>
 
