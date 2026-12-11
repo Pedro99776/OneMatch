@@ -105,6 +105,14 @@ export default function App() {
                 </ProtectedRoute>
               }
             />
+            <Route
+              path="/profile/settings"
+              element={
+                <ProtectedRoute>
+                  <ProfilePage section="settings" />
+                </ProtectedRoute>
+              }
+            />
 
             {/* Fallback */}
             <Route path="*" element={<Navigate to="/" replace />} />

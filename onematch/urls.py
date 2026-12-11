@@ -8,11 +8,17 @@ def health(_request):
     return JsonResponse({'status': 'ok'})
 
 
+def root(_request):
+    """A raiz é só uma API: responde que está no ar em vez de 404."""
+    return JsonResponse({'service': 'onematch-api', 'status': 'ok'})
+
+
 admin.site.site_header = 'OneMatch — Administração'
 admin.site.site_title = 'OneMatch'
 
 urlpatterns = [
     path('admin/', admin.site.urls),
+    path('', root),
     path('health/', health),
     # Rotas de API
     path('api/auth/', include('apps.accounts.urls')),

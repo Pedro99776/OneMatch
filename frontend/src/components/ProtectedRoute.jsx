@@ -7,7 +7,7 @@ export default function ProtectedRoute({ children }) {
 
   if (loading) {
     return (
-      <div className="min-h-dvh bg-[#0a0a0f] flex items-center justify-center">
+      <div className="min-h-dvh bg-canvas flex items-center justify-center">
         <div className="flex flex-col items-center gap-4 animate-fade-in">
           <Loader2 className="w-10 h-10 text-purple-400 animate-spin" />
           <p className="text-gray-400 text-sm">Carregando...</p>

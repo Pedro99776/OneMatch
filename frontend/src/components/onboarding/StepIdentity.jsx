@@ -106,7 +106,7 @@ export default function StepIdentity({ formData, setFormData }) {
               className={`p-3.5 rounded-xl border text-sm font-medium transition-all flex items-center justify-center gap-2.5 ${
                 formData.gender === opt.value
                   ? 'border-purple-500 bg-purple-500/10 text-purple-300'
-                  : 'border-[rgba(139,92,246,0.15)] bg-[#16162a] text-gray-400 hover:border-[rgba(139,92,246,0.35)]'
+                  : 'border-[rgba(139,92,246,0.15)] bg-surface text-gray-400 hover:border-[rgba(139,92,246,0.35)]'
               }`}
             >
               <span className="text-lg">{opt.emoji}</span>
@@ -129,7 +129,7 @@ export default function StepIdentity({ formData, setFormData }) {
               className={`p-3 rounded-xl border text-sm font-medium transition-all flex flex-col items-center gap-1 ${
                 formData.looking_for === opt.value
                   ? 'border-red-500 bg-red-500/10 text-red-300'
-                  : 'border-[rgba(139,92,246,0.15)] bg-[#16162a] text-gray-400 hover:border-[rgba(139,92,246,0.35)]'
+                  : 'border-[rgba(139,92,246,0.15)] bg-surface text-gray-400 hover:border-[rgba(139,92,246,0.35)]'
               }`}
             >
               <span className="text-lg">{opt.emoji}</span>

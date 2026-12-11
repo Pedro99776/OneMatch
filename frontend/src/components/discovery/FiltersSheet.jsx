@@ -116,7 +116,7 @@ export default function FiltersSheet({ profile, onClose, onSave }) {
     >
       <form
         onSubmit={submit}
-        className="bg-[#0a0a0f] rounded-t-3xl w-full max-w-[600px] mx-auto border-t border-[rgba(139,92,246,0.2)] shadow-[0_-10px_40px_rgba(139,92,246,0.1)] flex flex-col max-h-[90dvh]"
+        className="bg-canvas rounded-t-3xl w-full max-w-[600px] mx-auto border-t border-[rgba(139,92,246,0.2)] shadow-[0_-10px_40px_rgba(139,92,246,0.1)] flex flex-col max-h-[90dvh]"
       >
         <div className="flex items-center justify-between px-6 pt-6 pb-4 flex-shrink-0">
           <h3 className="text-xl font-bold font-heading">Filtros de busca</h3>
@@ -142,7 +142,7 @@ export default function FiltersSheet({ profile, onClose, onSave }) {
                   max={DISTANCE_MAX}
                   value={data.max_distance_km}
                   onChange={(e) => setData({ ...data, max_distance_km: e.target.value })}
-                  className="bg-[#1a1a2e] border border-[rgba(139,92,246,0.3)] rounded-md text-purple-400 font-bold text-sm w-16 text-center px-1 py-0.5 focus:outline-none focus:border-purple-500"
+                  className="bg-surface-2 border border-[rgba(139,92,246,0.3)] rounded-md text-purple-400 font-bold text-sm w-16 text-center px-1 py-0.5 focus:outline-none focus:border-purple-500"
                 />
                 <span className="text-sm text-purple-400 font-bold">km</span>
               </div>

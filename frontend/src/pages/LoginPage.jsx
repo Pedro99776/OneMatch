@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Heart, Mail, Lock, Eye, EyeOff, ArrowLeft, Loader2 } from 'lucide-react';
@@ -23,17 +24,17 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-dvh flex bg-[#0a0a0f] relative overflow-hidden">
+    <div className="min-h-dvh flex bg-canvas relative overflow-hidden">
       {/* Esquerda - Branding (Visível apenas em telas grandes) */}
       <div 
         className="hidden lg:flex lg:w-1/2 relative items-center justify-center p-12 overflow-hidden border-r border-[rgba(139,92,246,0.15)]"
         style={{ backgroundImage: "url('/auth-bg.jpg')", backgroundSize: 'cover', backgroundPosition: 'center' }}
       >
-        <div className="absolute inset-0 bg-[#0a0a0f]/60 backdrop-blur-[2px]" />
+        <div className="absolute inset-0 bg-canvas/60 backdrop-blur-[2px]" />
         
         <div className="relative z-10 max-w-md text-center animate-fade-in-up">
           <div className="w-24 h-24 rounded-3xl flex items-center justify-center mx-auto mb-8 shadow-[0_0_40px_rgba(168,85,247,0.4)] overflow-hidden">
-            <img src="/logo.jpg" alt="OneMatch Logo" className="w-full h-full object-cover" />
+            <img src="/brand-icon.jpg" alt="OneMatch" className="w-full h-full object-cover" />
           </div>
           <h2 className="text-4xl font-bold font-heading mb-6 leading-tight drop-shadow-lg text-white">
             Bem-vindo de volta ao <br/><span className="gradient-text">OneMatch</span>
@@ -52,6 +53,19 @@ export default function LoginPage() {
           <div className="absolute bottom-[-15%] left-[-10%] w-[300px] h-[300px] rounded-full bg-red-600/5 blur-[80px]" />
         </div>
 
+        {/* Voltar para a página inicial (só na web; no app o login é a primeira tela) */}
+        {!Capacitor.isNativePlatform() && (
+          <div
+            className="relative z-10 p-6 flex-shrink-0"
+            style={{ paddingTop: 'calc(var(--sat, env(safe-area-inset-top)) + 24px)' }}
+          >
+            <Link to="/" className="inline-flex items-center gap-2 text-gray-400 hover:text-gray-100 transition-colors">
+              <ArrowLeft className="w-5 h-5" />
+              <span className="text-sm font-medium">Voltar</span>
+            </Link>
+          </div>
+        )}
+
         {/* Form Container */}
         <div 
           className="relative z-10 flex-1 flex items-center justify-center px-6 pb-12"
@@ -61,7 +75,7 @@ export default function LoginPage() {
             {/* Header */}
             <div className="text-center mb-10 lg:text-left">
               <div className="w-16 h-16 rounded-2xl flex items-center justify-center mx-auto lg:mx-0 mb-5 glow-purple lg:hidden overflow-hidden shadow-lg border border-purple-500/20">
-                <img src="/logo.jpg" alt="OneMatch Logo" className="w-full h-full object-cover" />
+                <img src="/brand-icon.jpg" alt="OneMatch" className="w-full h-full object-cover" />
               </div>
               <h1 className="text-3xl font-bold font-heading mb-2">Entrar</h1>
               <p className="text-gray-400">Acesse sua conta OneMatch</p>

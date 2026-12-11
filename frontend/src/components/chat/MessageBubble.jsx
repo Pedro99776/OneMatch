@@ -47,7 +47,7 @@ export default function MessageBubble({
   if (msg.kind === 'farewell') {
     return (
       <div className="flex justify-center my-4 animate-fade-in">
-        <div className="max-w-[85%] text-center px-5 py-4 rounded-2xl border border-[rgba(139,92,246,0.2)] bg-white/5">
+        <div className="max-w-[85%] text-center px-5 py-4 rounded-2xl border border-[rgba(139,92,246,0.2)] bg-fg/5">
           <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-1">
             {isMine ? 'Sua despedida' : 'Mensagem de despedida'}
           </p>
@@ -63,7 +63,7 @@ export default function MessageBubble({
 
   const colors = isMine
     ? 'bg-gradient-to-br from-purple-600 to-pink-600 text-white shadow-[0_4px_16px_rgba(168,85,247,0.3)]'
-    : 'bg-white/5 backdrop-blur-md border border-white/5 text-gray-100 shadow-[0_4px_16px_rgba(0,0,0,0.2)]';
+    : 'bg-fg/5 backdrop-blur-md border border-fg/5 text-gray-100 shadow-[0_4px_16px_rgba(0,0,0,0.2)]';
 
   return (
     <div className={`flex ${isMine ? 'justify-end' : 'justify-start'} ${isLastInGroup || reactionList.length ? 'mb-3' : 'mb-0.5'} animate-fade-in`}>
@@ -96,7 +96,7 @@ export default function MessageBubble({
           <button
             type="button"
             onClick={openPicker}
-            className={`-mt-2 ${isMine ? 'mr-2' : 'ml-2'} px-2 py-0.5 rounded-full text-xs bg-[#1a1a2e] border border-[rgba(139,92,246,0.2)] shadow z-[1]`}
+            className={`-mt-2 ${isMine ? 'mr-2' : 'ml-2'} px-2 py-0.5 rounded-full text-xs bg-surface-2 border border-[rgba(139,92,246,0.2)] shadow z-[1]`}
             aria-label="Reações"
           >
             {reactionList.join(' ')}

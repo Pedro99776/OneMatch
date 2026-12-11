@@ -401,3 +401,14 @@ def test_profile_accepts_empty_strings_for_optional_numbers(make_user, auth_clie
     }, format='json')
     assert resp.status_code == 200, resp.data
     assert resp.data['filter_min_height'] is None and resp.data['height_cm'] is None
+
+
+@pytest.mark.django_db
+def test_change_password_has_no_length_rules(make_user, api_client):
+    make_user(email='curta@teste.com', password='antiga1')
+    tokens = _login(api_client, 'curta@teste.com', 'antiga1')
+    api_client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
+    r = api_client.post('/api/auth/profile/change-password/', {
+        'current_password': 'antiga1', 'new_password': '12',
+    }, format='json')
+    assert r.status_code == 200

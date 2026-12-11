@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Bell, EyeOff, Loader2, LogOut, User, UserX, X } from 'lucide-react';
+import { Bell, EyeOff, Loader2, LogOut, Shield, User, UserX, X } from 'lucide-react';
 import { authAPI, safetyAPI, apiErrorMessage } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import Portal from '../Portal';
+import SectionCard from '../ui/SectionCard';
 
 function Toggle({ checked, onChange, disabled, label }) {
   return (
@@ -66,7 +67,7 @@ function BlockedUsersModal({ onClose }) {
           {blocks?.length === 0 && <p className="text-sm text-gray-500 text-center py-8">Você não bloqueou ninguém.</p>}
           {blocks?.map((b) => (
             <div key={b.user_id} className="flex items-center gap-3 py-3 border-b border-[rgba(139,92,246,0.1)] last:border-0">
-              <div className="w-10 h-10 rounded-full overflow-hidden bg-[#1a1a2e] flex items-center justify-center flex-shrink-0">
+              <div className="w-10 h-10 rounded-full overflow-hidden bg-surface-2 flex items-center justify-center flex-shrink-0">
                 {b.photo ? <img src={b.photo} alt="" className="w-full h-full object-cover" /> : <User className="w-5 h-5 text-gray-500" />}
               </div>
               <p className="flex-1 text-sm text-gray-200 truncate">{b.display_name}</p>
@@ -109,8 +110,7 @@ export default function PrivacyCard() {
   };
 
   return (
-    <div className="card mb-6 p-5 space-y-5">
-      <h3 className="font-semibold text-gray-100">Privacidade</h3>
+    <SectionCard icon={Shield} title="Privacidade" subtitle="Visibilidade, notificações e bloqueios" bodyClassName="space-y-5">
 
       <Row
         icon={EyeOff}
@@ -158,6 +158,6 @@ export default function PrivacyCard() {
           </div>
         </div></Portal>
       )}
-    </div>
+    </SectionCard>
   );
 }

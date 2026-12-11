@@ -1,3 +1,6 @@
+const token = (name) => `rgb(var(--${name}) / <alpha-value>)`;
+const GRAY_STEPS = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950];
+
 /** @type {import('tailwindcss').Config} */
 export default {
   content: [
@@ -10,14 +13,24 @@ export default {
         heading: ['Outfit', 'sans-serif'],
         body: ['Inter', 'sans-serif'],
       },
+      // Cores com nome de função: os valores vêm de variáveis CSS (index.css)
+      // e mudam com o tema. `gray` também: a escala se inverte no tema claro,
+      // então text-gray-100 é sempre "texto forte sobre a superfície".
       colors: {
-        'bg-primary': '#0B0A10',
-        'bg-secondary': '#12121a',
-        'bg-card': '#15141C',
-        'bg-card-hover': '#1e1d28',
-        'bg-input': '#12121a',
+        canvas: token('canvas'),
+        surface: {
+          DEFAULT: token('surface'),
+          2: token('surface-2'),
+          sunken: token('surface-sunken'),
+        },
+        fg: token('fg'),
+        line: token('line'),
+        gray: Object.fromEntries(GRAY_STEPS.map((k) => [k, token(`gray-${k}`)])),
         'brand-purple': '#A855F7',
         'brand-pink': '#EC4899',
+      },
+      boxShadow: {
+        soft: 'var(--shadow-soft)',
       },
       animation: {
         'fade-in-up': 'fadeInUp 0.6s ease-out forwards',
@@ -29,6 +42,7 @@ export default {
         'match-celebration': 'match-celebration 0.8s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards',
         'card-swipe-right': 'card-swipe-right 0.4s ease-out forwards',
         'card-swipe-left': 'card-swipe-left 0.4s ease-out forwards',
+        'card-enter': 'card-enter 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both',
       },
       keyframes: {
         fadeInUp: {
@@ -68,6 +82,10 @@ export default {
         },
         'card-swipe-left': {
           to: { transform: 'translateX(-150%) rotate(-20deg)', opacity: '0' },
+        },
+        'card-enter': {
+          from: { transform: 'scale(0.95) translateY(8px)', opacity: '0.6' },
+          to: { transform: 'none', opacity: '1' },
         },
       },
     },

@@ -141,7 +141,7 @@ export default function ProfileSetupPage() {
   };
 
   return (
-    <div className="min-h-dvh bg-[#0a0a0f] flex flex-col relative overflow-hidden">
+    <div className="min-h-dvh bg-canvas flex flex-col relative overflow-hidden">
       {/* Ambient Background */}
       <div className="fixed inset-0 pointer-events-none">
         <div className="absolute top-[-10%] left-[30%] w-[400px] h-[400px] rounded-full bg-purple-600/5 blur-[100px]" />
@@ -187,7 +187,7 @@ export default function ProfileSetupPage() {
                 type="button"
                 onClick={prevStep}
                 disabled={isLoading}
-                className="w-14 h-14 shrink-0 rounded-xl bg-[#16162a] border border-[rgba(139,92,246,0.15)] flex items-center justify-center text-gray-400 hover:border-purple-400 hover:text-purple-400 transition-colors"
+                className="w-14 h-14 shrink-0 rounded-xl bg-surface border border-[rgba(139,92,246,0.15)] flex items-center justify-center text-gray-400 hover:border-purple-400 hover:text-purple-400 transition-colors"
               >
                 <ArrowLeft className="w-6 h-6" />
               </button>

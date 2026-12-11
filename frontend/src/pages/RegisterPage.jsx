@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { Link, useNavigate } from 'react-router-dom';
 import { Heart, Mail, Lock, User, Eye, EyeOff, ArrowLeft, Loader2, Calendar } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -29,11 +30,6 @@ export default function RegisterPage() {
       return;
     }
 
-    if (formData.password.length < 8) {
-      setLocalError('A senha deve ter no mínimo 8 caracteres.');
-      return;
-    }
-
     setIsLoading(true);
     const result = await register({
       email: formData.email,
@@ -49,16 +45,16 @@ export default function RegisterPage() {
   const displayError = localError || error;
 
   return (
-    <div className="min-h-dvh flex bg-[#0a0a0f] relative overflow-hidden">
+    <div className="min-h-dvh flex bg-canvas relative overflow-hidden">
       {/* Esquerda - Branding (Visível apenas em telas grandes) */}
       <div 
         className="hidden lg:flex lg:w-1/2 relative items-center justify-center p-12 overflow-hidden border-r border-[rgba(139,92,246,0.15)]"
         style={{ backgroundImage: "url('/auth-bg.jpg')", backgroundSize: 'cover', backgroundPosition: 'center' }}
       >
-        <div className="absolute inset-0 bg-[#0a0a0f]/60 backdrop-blur-[2px]" />
+        <div className="absolute inset-0 bg-canvas/60 backdrop-blur-[2px]" />
         <div className="relative z-10 max-w-md text-center animate-fade-in-up">
           <div className="w-24 h-24 rounded-3xl flex items-center justify-center mx-auto mb-8 shadow-[0_0_40px_rgba(236,72,153,0.4)] overflow-hidden">
-            <img src="/logo.jpg" alt="OneMatch Logo" className="w-full h-full object-cover" />
+            <img src="/brand-icon.jpg" alt="OneMatch" className="w-full h-full object-cover" />
           </div>
           <h2 className="text-4xl font-bold font-heading mb-6 leading-tight drop-shadow-lg text-white">
             Descubra o poder do <br/><span className="gradient-text">Match Único</span>
@@ -82,7 +78,8 @@ export default function RegisterPage() {
           className="relative z-10 p-6 flex-shrink-0"
           style={{ paddingTop: 'calc(var(--sat, env(safe-area-inset-top)) + 24px)' }}
         >
-          <Link to="/" className="inline-flex items-center gap-2 text-gray-400 hover:text-gray-100 transition-colors">
+          {/* No app a página inicial não existe: volta para o login */}
+          <Link to={Capacitor.isNativePlatform() ? '/login' : '/'} className="inline-flex items-center gap-2 text-gray-400 hover:text-gray-100 transition-colors">
             <ArrowLeft className="w-5 h-5" />
             <span className="text-sm font-medium">Voltar</span>
           </Link>
@@ -97,7 +94,7 @@ export default function RegisterPage() {
             {/* Header */}
             <div className="text-center mb-8 lg:text-left">
               <div className="w-16 h-16 rounded-2xl flex items-center justify-center mx-auto lg:mx-0 mb-5 glow-red lg:hidden overflow-hidden shadow-lg border border-purple-500/20">
-                <img src="/logo.jpg" alt="OneMatch Logo" className="w-full h-full object-cover" />
+                <img src="/brand-icon.jpg" alt="OneMatch" className="w-full h-full object-cover" />
               </div>
               <h1 className="text-3xl font-bold font-heading mb-2">Criar conta</h1>
               <p className="text-gray-400">Junte-se e encontre sua pessoa</p>
@@ -142,10 +139,9 @@ export default function RegisterPage() {
                   name="password"
                   value={formData.password}
                   onChange={handleChange}
-                  placeholder="Mínimo 8 caracteres"
+                  placeholder="Crie uma senha"
                   className="input-field !pl-12 !pr-12"
                   required
-                  minLength={8}
                 />
                 <button
                   type="button"

@@ -186,6 +186,8 @@ export const matchingAPI = {
 
 // Chat
 export const chatAPI = {
+  // Match + últimas mensagens num pedido só (abertura do chat)
+  getCurrent: () => api.get('/api/chat/current/'),
   getMessages: (matchId, beforeId = null) =>
     api.get(`/api/chat/${matchId}/messages/`, {
       params: beforeId ? { before: beforeId } : {},

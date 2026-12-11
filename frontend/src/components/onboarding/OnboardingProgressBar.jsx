@@ -11,7 +11,7 @@ export default function OnboardingProgressBar({ currentStep, totalSteps }) {
           {percentage}%
         </span>
       </div>
-      <div className="w-full bg-[#16162a] rounded-full h-1.5 overflow-hidden border border-[rgba(139,92,246,0.1)]">
+      <div className="w-full bg-surface rounded-full h-1.5 overflow-hidden border border-[rgba(139,92,246,0.1)]">
         <div 
           className="bg-gradient-to-r from-purple-600 to-red-500 h-1.5 rounded-full transition-all duration-500 ease-out"
           style={{ width: `${percentage}%` }}

@@ -1,19 +1,23 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Heart, X, MapPin, Sparkles, Loader2, RefreshCw, User, Info, MessageCircle,
-  SlidersHorizontal, BadgeCheck, PauseCircle, AlertCircle,
+  Heart, Sparkles, Loader2, RefreshCw, Info, MessageCircle,
+  SlidersHorizontal, PauseCircle, AlertCircle,
 } from 'lucide-react';
 import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
 import { Capacitor } from '@capacitor/core';
 import { discoveryAPI, matchingAPI, safetyAPI, apiErrorMessage } from '../services/api';
-import { createReconnectingSocket } from '../services/realtime';
+import { onNotification } from '../services/notifications';
 import { getUnseenEndedMatch, markEndedMatchSeen } from '../services/endedMatch';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import AppLayout from '../components/AppLayout';
 import FiltersSheet from '../components/discovery/FiltersSheet';
-import FullProfileView, { primaryPhoto, locationLabel } from '../components/discovery/FullProfileView';
+import FullProfileView, { SafetyActions } from '../components/discovery/FullProfileView';
+import FeedActions from '../components/discovery/FeedActions';
+import SwipeCard from '../components/discovery/SwipeCard';
+import ProfileDetails, { primaryPhoto } from '../components/profile/ProfileDetails';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import LikeCommentSheet from '../components/discovery/LikeCommentSheet';
 import MatchEndedScreen from '../components/chat/MatchEndedScreen';
 import ReportModal from '../components/safety/ReportModal';
@@ -88,6 +92,7 @@ export default function DiscoveryPage() {
   const [blockTarget, setBlockTarget] = useState(null);
   const [ended, setEnded] = useState(null);
 
+  const isDesktop = useMediaQuery('(min-width: 1024px)');
   const animatingRef = useRef(false);
   const profilesRef = useRef(profiles);
   profilesRef.current = profiles;
@@ -225,12 +230,8 @@ export default function DiscoveryPage() {
     }
   };
 
-  useEffect(() => {
-    const socket = createReconnectingSocket('/ws/notifications/', {
-      onMessage: (data) => notificationHandlerRef.current?.(data),
-    });
-    return () => socket.close();
-  }, []);
+  // Canal de avisos único do app (aberto no login)
+  useEffect(() => onNotification((data) => notificationHandlerRef.current?.(data)), []);
 
   // ------------------------------------------------------------------ ações
 
@@ -293,6 +294,35 @@ export default function DiscoveryPage() {
     matchingAPI.givePass(currentProfile.user_id).catch(() => {});
     advance('left');
   };
+
+  /** Arrasto do card: devolve false quando a ação não pode acontecer (o card volta). */
+  const handleSwipe = (direction) => {
+    if (!currentProfile || matchLocked || animatingRef.current) return false;
+    if (direction === 'right') {
+      if (limitReached) {
+        toast.info('Você usou seus likes de hoje. Eles voltam à meia-noite.', { id: 'daily-limit' });
+        return false;
+      }
+      handleLike(false);
+    } else {
+      handlePass();
+    }
+    return true;
+  };
+
+  // Setas do teclado no computador: ← passa, → curte
+  const keyHandlerRef = useRef(null);
+  keyHandlerRef.current = (e) => {
+    if (showFullProfile || showFilters || commentTarget || reportTarget || blockTarget || showMatch) return;
+    if (e.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+    if (e.key === 'ArrowLeft') handleSwipe('left');
+    else if (e.key === 'ArrowRight') handleSwipe('right');
+  };
+  useEffect(() => {
+    const onKey = (e) => keyHandlerRef.current?.(e);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const removeFromStack = (userId) => {
     setProfiles((prev) => {
@@ -364,7 +394,7 @@ export default function DiscoveryPage() {
   if (showMatch) {
     const photo = primaryPhoto(showMatch);
     return (
-      <Portal><div className="fixed inset-0 z-50 bg-[#0a0a0f]/95 flex items-center justify-center p-6">
+      <Portal><div className="fixed inset-0 z-50 bg-canvas/95 flex items-center justify-center p-6">
         <div className="text-center animate-match-celebration">
           <div className="relative mb-8">
             <div className="w-32 h-32 rounded-full gradient-bg p-1 mx-auto animate-pulse-glow">
@@ -450,7 +480,7 @@ export default function DiscoveryPage() {
     </>
   );
 
-  if (showFullProfile && currentProfile) {
+  if (showFullProfile && currentProfile && !isDesktop) {
     return (
       <>
         <FullProfileView
@@ -479,7 +509,7 @@ export default function DiscoveryPage() {
   } else if (paused) {
     content = (
       <div className="text-center animate-fade-in-up px-2">
-        <div className="w-20 h-20 rounded-full bg-[#1a1a2e] flex items-center justify-center mx-auto mb-6">
+        <div className="w-20 h-20 rounded-full bg-surface-2 flex items-center justify-center mx-auto mb-6">
           <PauseCircle className="w-10 h-10 text-purple-400" />
         </div>
         <h2 className="text-2xl font-bold font-heading mb-3">Você está em pausa</h2>
@@ -492,7 +522,7 @@ export default function DiscoveryPage() {
   } else if (loadError && !currentProfile) {
     content = (
       <div className="text-center animate-fade-in-up">
-        <div className="w-20 h-20 rounded-full bg-[#1a1a2e] flex items-center justify-center mx-auto mb-6">
+        <div className="w-20 h-20 rounded-full bg-surface-2 flex items-center justify-center mx-auto mb-6">
           <AlertCircle className="w-10 h-10 text-amber-400" />
         </div>
         <h2 className="text-2xl font-bold font-heading mb-3">Não deu para carregar</h2>
@@ -510,7 +540,7 @@ export default function DiscoveryPage() {
   } else if (!currentProfile) {
     content = (
       <div className="text-center animate-fade-in-up px-2">
-        <div className="w-20 h-20 rounded-full bg-[#1a1a2e] flex items-center justify-center mx-auto mb-6">
+        <div className="w-20 h-20 rounded-full bg-surface-2 flex items-center justify-center mx-auto mb-6">
           <Sparkles className="w-10 h-10 text-purple-400" />
         </div>
         <h2 className="text-2xl font-bold font-heading mb-3">Por enquanto é só</h2>
@@ -528,125 +558,84 @@ export default function DiscoveryPage() {
       </div>
     );
   } else {
-    const photo = primaryPhoto(currentProfile);
-    const location = locationLabel(currentProfile);
+    const banner = (relaxed || limitReached) && (
+      <div className="w-full px-4 py-2 rounded-xl text-xs border flex items-start gap-2 flex-shrink-0 animate-fade-in bg-purple-500/10 border-line/30 text-gray-200">
+        <Info className="w-4 h-4 flex-shrink-0 mt-px text-purple-400" />
+        {limitReached ? (
+          <span>Você usou seus likes de hoje. Ainda dá para ver perfis; os likes voltam à meia-noite.</span>
+        ) : (
+          <span>
+            Ninguém passou em todos os seus filtros agora, então mostramos pessoas fora da distância ou idade escolhidas.{' '}
+            <button onClick={() => setShowFilters(true)} className="underline font-semibold">Ajustar filtros</button>
+          </span>
+        )}
+      </div>
+    );
+    const commentLike = limitReached || matchLocked ? null : setCommentTarget;
+
     content = (
-      <div className="w-full max-w-sm flex flex-col relative flex-shrink-0" style={{ height: 'calc(100% - 12px)', maxHeight: '650px' }}>
-        <div
-          key={currentProfile.user_id}
-          className={`force-dark relative w-full h-full rounded-3xl overflow-hidden bg-[#0a0a0f] shadow-[0_0_40px_rgba(139,92,246,0.1)] border border-white/5 ${
-            swipeDirection === 'right'
-              ? 'animate-[card-swipe-right_0.4s_ease-out_forwards]'
-              : swipeDirection === 'left'
-                ? 'animate-[card-swipe-left_0.4s_ease-out_forwards]'
-                : 'animate-fade-in-up'
-          }`}
-        >
-          {photo ? (
-            <img src={photo} alt={currentProfile.display_name} className="absolute inset-0 w-full h-full object-cover" />
-          ) : (
-            <div className="absolute inset-0 bg-[#15141c] flex items-center justify-center"><User className="w-32 h-32 text-gray-600/30" /></div>
-          )}
-
-          <div className="absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-black via-black/60 to-transparent pointer-events-none" />
-
-          <button
-            type="button"
-            onClick={() => setShowFullProfile(true)}
-            className="absolute inset-x-0 top-0 bottom-28 w-full text-left"
-            aria-label={`Ver perfil completo de ${currentProfile.display_name}`}
+      <div className="flex-1 min-h-0 w-full flex justify-center gap-8 lg:px-6 lg:pb-6 lg:pt-2">
+        <div className="flex-1 min-h-0 w-full max-w-sm lg:max-w-[400px] flex flex-col items-center gap-3 px-4 pt-3 pb-3 lg:p-0">
+          {banner}
+          <div className="relative w-full flex-1 min-h-0 max-h-[640px]">
+            <SwipeCard
+              profile={currentProfile}
+              nextProfile={profiles[currentIndex + 1]}
+              exitDirection={swipeDirection}
+              onSwipe={handleSwipe}
+              onOpen={isDesktop ? null : () => setShowFullProfile(true)}
+              onCommentLike={isDesktop ? commentLike : null}
+              showInfoButton={!isDesktop}
+            />
+          </div>
+          <FeedActions
+            onPass={handlePass}
+            onLike={(isSuper) => handleLike(isSuper)}
+            likesDisabled={limitReached}
+            className="flex-shrink-0 pt-1"
           />
-
-          <div className="absolute bottom-24 left-0 right-0 p-6 pointer-events-none">
-            <div className="flex justify-between items-end gap-3">
-              <div className="min-w-0">
-                <h2 className="text-3xl font-bold text-white mb-2 drop-shadow-md font-heading flex items-center gap-2">
-                  <span className="truncate">{currentProfile.display_name}{currentProfile.age ? `, ${currentProfile.age}` : ''}</span>
-                  {currentProfile.is_verified && <BadgeCheck className="w-6 h-6 text-sky-400 flex-shrink-0" aria-label="Perfil verificado" />}
-                </h2>
-                <div className="flex flex-col gap-1.5">
-                  {location && (
-                    <div className="flex items-center gap-1.5 text-white/90 text-sm font-medium drop-shadow-md">
-                      <MapPin className="w-4 h-4 text-purple-400" />
-                      <span>{location}</span>
-                    </div>
-                  )}
-                  {currentProfile.job_title && (
-                    <div className="text-white/80 text-sm drop-shadow-md truncate">💼 {currentProfile.job_title}</div>
-                  )}
-                </div>
-              </div>
-              <button
-                onClick={() => setShowFullProfile(true)}
-                className="w-10 h-10 flex-shrink-0 rounded-full bg-white/20 backdrop-blur-md flex items-center justify-center text-white hover:bg-white/30 transition-colors pointer-events-auto shadow-lg border border-white/20"
-                aria-label="Ver perfil completo"
-              >
-                <Info className="w-5 h-5" />
-              </button>
-            </div>
-            {currentProfile.bio && (
-              <p className="text-gray-300 text-sm leading-relaxed mt-4 line-clamp-2 drop-shadow-md font-medium max-w-[90%]">{currentProfile.bio}</p>
-            )}
-          </div>
-
-          {swipeDirection === 'right' && (
-            <div className="absolute top-8 left-6 px-6 py-2 rounded-2xl border-4 border-green-400/80 bg-green-500/20 backdrop-blur-sm text-green-400 font-black text-3xl rotate-[-15deg] animate-fade-in tracking-wider">
-              CURTI
-            </div>
-          )}
-          {swipeDirection === 'left' && (
-            <div className="absolute top-8 right-6 px-6 py-2 rounded-2xl border-4 border-red-400/80 bg-red-500/20 backdrop-blur-sm text-red-400 font-black text-3xl rotate-[15deg] animate-fade-in tracking-wider">
-              PASSO
-            </div>
-          )}
-
-          <div className="absolute bottom-6 left-0 right-0 flex items-center justify-center gap-6">
-            <button id="discovery-pass" onClick={handlePass} aria-label="Passar"
-              className="w-16 h-16 rounded-full border border-red-500/30 flex items-center justify-center text-red-400 hover:bg-red-500/20 hover:border-red-500/60 transition-all hover:scale-110 active:scale-95 bg-[#0a0a0f]/80 backdrop-blur-md">
-              <X className="w-7 h-7" />
-            </button>
-            <button id="discovery-super-like" onClick={() => handleLike(true)} disabled={limitReached} aria-label="Super like"
-              className="w-12 h-12 rounded-full border border-purple-500/30 flex items-center justify-center text-purple-400 hover:bg-purple-500/20 hover:border-purple-500/60 transition-all hover:scale-110 active:scale-95 bg-[#0a0a0f]/80 backdrop-blur-md disabled:opacity-40">
-              <Sparkles className="w-5 h-5" />
-            </button>
-            <button id="discovery-like" onClick={() => handleLike(false)} disabled={limitReached} aria-label="Curtir"
-              className="w-16 h-16 rounded-full gradient-bg flex items-center justify-center text-white hover:scale-110 active:scale-95 transition-all glow-purple disabled:opacity-40">
-              <Heart className="w-7 h-7 fill-white" />
-            </button>
-          </div>
         </div>
+
+        {isDesktop && (
+          <aside
+            key={currentProfile.user_id}
+            className="flex-1 min-w-0 max-w-[560px] overflow-y-auto hide-scrollbar rounded-3xl bg-surface border border-line/10 pb-8 animate-fade-in"
+            aria-label={`Perfil de ${currentProfile.display_name}`}
+          >
+            <div className="px-6 pt-6">
+              <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Perfil completo</p>
+              <h2 className="text-2xl font-bold font-heading text-gray-100 mt-1">
+                {currentProfile.display_name}{currentProfile.age ? `, ${currentProfile.age}` : ''}
+              </h2>
+            </div>
+            <ProfileDetails profile={currentProfile} showHero={false} onCommentLike={commentLike} />
+            <SafetyActions
+              onBlock={() => setBlockTarget(currentProfile)}
+              onReport={() => setReportTarget(currentProfile)}
+              className="px-6 mt-8"
+            />
+          </aside>
+        )}
       </div>
     );
   }
 
+  const filtersButton = (
+    <button
+      type="button"
+      onClick={() => setShowFilters(true)}
+      className="w-10 h-10 rounded-full bg-surface-2 border border-line/30 flex items-center justify-center text-purple-400 hover:bg-purple-500/15 transition-colors"
+      aria-label="Filtros"
+      title="Filtros"
+    >
+      <SlidersHorizontal className="w-5 h-5" />
+    </button>
+  );
+
+  const isFeed = !isLoading && !paused && !!currentProfile;
   return (
-    <AppLayout disableScroll>
-      <div className="flex-1 flex flex-col items-center justify-center px-6 relative overflow-hidden w-full py-3">
-        <div className="fixed z-[60]" style={{ top: 'calc(var(--sat) + 16px)', right: '16px' }}>
-          <button
-            onClick={() => setShowFilters(true)}
-            className="w-10 h-10 rounded-full bg-[#1a1a2e]/80 backdrop-blur-md border border-[rgba(139,92,246,0.3)] flex items-center justify-center text-purple-400 hover:bg-[rgba(139,92,246,0.2)] transition-colors shadow-lg"
-            aria-label="Filtros"
-          >
-            <SlidersHorizontal className="w-5 h-5" />
-          </button>
-        </div>
-
-        {(relaxed || limitReached) && currentProfile && !paused && (
-          <div className="w-full max-w-sm mb-2 px-4 py-2 rounded-xl text-xs border flex items-start gap-2 flex-shrink-0 animate-fade-in
-            bg-purple-500/10 border-[rgba(139,92,246,0.3)] text-purple-200">
-            <Info className="w-4 h-4 flex-shrink-0 mt-px" />
-            {limitReached ? (
-              <span>Você usou seus likes de hoje. Ainda dá para ver perfis; os likes voltam à meia-noite.</span>
-            ) : (
-              <span>
-                Ninguém passou em todos os seus filtros agora, então mostramos pessoas fora da distância ou idade escolhidas.{' '}
-                <button onClick={() => setShowFilters(true)} className="underline font-semibold">Ajustar filtros</button>
-              </span>
-            )}
-          </div>
-        )}
-
+    <AppLayout disableScroll width={isFeed ? 'wide' : 'narrow'} headerAction={paused ? null : filtersButton}>
+      <div className={`flex-1 min-h-0 flex flex-col items-center justify-center relative overflow-hidden w-full ${isFeed ? '' : 'px-6 py-3'}`}>
         {content}
       </div>
       {overlays}

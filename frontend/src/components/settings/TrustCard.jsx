@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BadgeCheck, Clock, Loader2, Mail, ShieldAlert } from 'lucide-react';
+import { BadgeCheck, Clock, Loader2, Mail, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { authAPI, profileAPI, apiErrorMessage } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import VerificationModal from './VerificationModal';
+import SectionCard from '../ui/SectionCard';
 
 /**
  * Confiança da conta: e-mail confirmado e selo de verificado.
@@ -55,8 +56,7 @@ export default function TrustCard() {
   const vStatus = verification?.status;
 
   return (
-    <div className="card mb-6 p-5 space-y-4">
-      <h3 className="font-semibold text-gray-100">Confiança da conta</h3>
+    <SectionCard icon={ShieldCheck} tone="sky" title="Confiança da conta" subtitle="E-mail confirmado e selo de verificado" bodyClassName="space-y-4">
 
       {/* E-mail */}
       <div className="flex items-start gap-3">
@@ -138,6 +138,6 @@ export default function TrustCard() {
           }}
         />
       )}
-    </div>
+    </SectionCard>
   );
 }

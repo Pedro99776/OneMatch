@@ -52,7 +52,7 @@ export default function ForgotPasswordPage() {
   };
 
   return (
-    <div className="min-h-dvh bg-[#0a0a0f] flex flex-col relative overflow-hidden">
+    <div className="min-h-dvh bg-canvas flex flex-col relative overflow-hidden">
       <div className="absolute inset-0 pointer-events-none">
         <div className="absolute top-[-15%] right-[-10%] w-[300px] h-[300px] rounded-full bg-purple-600/5 blur-[80px]" />
         <div className="absolute bottom-[-15%] left-[-10%] w-[300px] h-[300px] rounded-full bg-red-600/5 blur-[80px]" />
@@ -96,7 +96,7 @@ export default function ForgotPasswordPage() {
             </form>
           ) : (
             <form onSubmit={confirm} className="space-y-5">
-              {info && <p className="text-xs text-gray-400 bg-white/5 rounded-xl p-3">{info}</p>}
+              {info && <p className="text-xs text-gray-400 bg-fg/5 rounded-xl p-3">{info}</p>}
               <div>
                 <label className="block text-sm font-medium text-gray-400 mb-2" htmlFor="reset-code">Código</label>
                 <input id="reset-code" required inputMode="numeric" autoComplete="one-time-code" value={code}

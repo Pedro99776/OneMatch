@@ -17,7 +17,7 @@ export default function LikeCommentSheet({ target, name, onCancel, onSend }) {
       className="fixed inset-0 z-[120] bg-black/80 backdrop-blur-sm flex flex-col justify-end animate-fade-in"
       onClick={(e) => e.target === e.currentTarget && onCancel()}
     >
-      <div className="bg-[#0a0a0f] rounded-t-3xl w-full max-w-[600px] mx-auto border-t border-[rgba(139,92,246,0.2)] p-6" style={{ paddingBottom: 'calc(var(--sab) + 20px)' }}>
+      <div className="bg-canvas rounded-t-3xl w-full max-w-[600px] mx-auto border-t border-[rgba(139,92,246,0.2)] p-6" style={{ paddingBottom: 'calc(var(--sab) + 20px)' }}>
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-lg font-bold font-heading">Curtir e comentar</h3>
           <button onClick={onCancel} className="back-button-intercept text-gray-500 hover:text-gray-100" aria-label="Fechar">
@@ -26,10 +26,10 @@ export default function LikeCommentSheet({ target, name, onCancel, onSend }) {
         </div>
 
         {target.kind === 'prompt' ? (
-          <div className="bg-white rounded-2xl p-4 mb-4 relative overflow-hidden">
+          <div className="bg-surface-2 rounded-2xl p-4 mb-4 relative overflow-hidden">
             <div className="absolute top-0 left-0 w-1.5 h-full bg-purple-500" />
-            <p className="text-xs font-bold text-gray-600 mb-1">{target.question}</p>
-            <p className="text-base text-gray-900 font-heading leading-snug line-clamp-3">{target.answer}</p>
+            <p className="text-xs font-semibold text-purple-400 mb-1">{target.question}</p>
+            <p className="text-base text-gray-100 font-heading leading-snug line-clamp-3">{target.answer}</p>
           </div>
         ) : (
           <div className="flex items-center gap-3 mb-4">

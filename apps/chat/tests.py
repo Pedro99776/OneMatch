@@ -132,6 +132,43 @@ class TestChatConsumer:
         assert pushes[0]['user_id'] == woman.id
         assert 'Segredo' not in pushes[0]['body']
 
+    async def test_absent_recipient_gets_message_on_notifications_channel(self, couple, pushes):
+        from asgiref.sync import sync_to_async
+        man, woman = couple
+        match = await sync_to_async(_match)(man, woman)
+        notif = WebsocketCommunicator(URLRouter(websocket_urlpatterns), '/ws/notifications/')
+        notif.scope['user'] = woman
+        assert (await notif.connect())[0]
+
+        a, _ = await self._connect(match.id, man)
+        await a.send_json_to({'type': 'chat_message', 'message': 'Oi, tudo bem?', 'client_id': 'n-1'})
+        mine = await a.receive_json_from()
+        event = await notif.receive_json_from(timeout=2)
+        assert event['type'] == 'new_message' and event['match_id'] == match.id
+        msg = event['message']
+        assert msg['id'] == mine['msg_id'] and msg['content'] == 'Oi, tudo bem?'
+        assert msg['sender_id'] == man.id and msg['reactions'] == {} and msg['is_read'] is False
+        assert len(pushes) == 1
+        await a.disconnect()
+        await notif.disconnect()
+
+    async def test_present_recipient_gets_no_notification_copy(self, couple, pushes):
+        from asgiref.sync import sync_to_async
+        man, woman = couple
+        match = await sync_to_async(_match)(man, woman)
+        notif = WebsocketCommunicator(URLRouter(websocket_urlpatterns), '/ws/notifications/')
+        notif.scope['user'] = woman
+        assert (await notif.connect())[0]
+        a, _ = await self._connect(match.id, man)
+        b, _ = await self._connect(match.id, woman)
+        await a.send_json_to({'type': 'chat_message', 'message': 'Oi', 'client_id': 'n-2'})
+        await a.receive_json_from()
+        await b.receive_json_from()
+        assert await notif.receive_nothing(timeout=0.5)
+        assert pushes == []
+        for c in (a, b, notif):
+            await c.disconnect()
+
     async def test_limits(self, couple, pushes):
         from asgiref.sync import sync_to_async
         man, woman = couple
@@ -214,3 +251,45 @@ async def test_ticket_middleware(couple):
     bad = WebsocketCommunicator(app, f'/ws/chat/{match.id}/?ticket=forjado')
     connected, _ = await bad.connect()
     assert not connected
+
+
+# ---------------------------------------------------------------------------
+# Abertura do chat num pedido só
+# ---------------------------------------------------------------------------
+
+@pytest.mark.django_db
+class TestCurrentChat:
+    def test_returns_match_and_latest_messages(self, couple, auth_client):
+        man, woman = couple
+        match = _match(man, woman)
+        Message.objects.bulk_create([
+            Message(conversation=match.conversation, sender=man if i % 2 else woman, content=f'msg {i}') for i in range(60)
+        ])
+        data = auth_client(woman).get('/api/chat/current/').data
+        assert data['match']['id'] == match.id
+        assert data['match']['has_conversation_started'] is True
+        assert len(data['messages']) == 50 and data['messages'][-1]['content'] == 'msg 59'
+        same = auth_client(woman).get('/api/matching/current/').data
+        assert same['id'] == match.id and same['last_message_at'] == data['match']['last_message_at']
+
+    def test_no_match_is_204(self, couple, auth_client):
+        man, _ = couple
+        assert auth_client(man).get('/api/chat/current/').status_code == 204
+
+    def test_expired_on_open(self, couple, auth_client):
+        from datetime import timedelta
+        from django.utils import timezone
+        man, woman = couple
+        match = _match(man, woman)
+        Match.objects.filter(pk=match.pk).update(created_at=timezone.now() - timedelta(days=3))
+        assert auth_client(man).get('/api/chat/current/').status_code == 204
+        match.refresh_from_db()
+        assert match.status == 'expired'
+
+    def test_few_queries(self, couple, auth_client, django_assert_max_num_queries):
+        man, woman = couple
+        match = _match(man, woman)
+        Message.objects.create(conversation=match.conversation, sender=man, content='Oi')
+        client = auth_client(woman)
+        with django_assert_max_num_queries(6):
+            assert client.get('/api/chat/current/').status_code == 200

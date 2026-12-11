@@ -245,14 +245,6 @@ class ChangePasswordView(APIView):
         if not user.check_password(current_password):
             return Response({"error": "Senha atual incorreta."}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Valida a nova senha com os validadores do Django
-        from django.contrib.auth.password_validation import validate_password
-        from django.core.exceptions import ValidationError
-        try:
-            validate_password(new_password, user)
-        except ValidationError as e:
-            return Response({"error": e.messages}, status=status.HTTP_400_BAD_REQUEST)
-
         user.set_password(new_password)
         user.save()
 

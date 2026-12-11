@@ -3,7 +3,8 @@ import { authAPI, profileAPI, clearStoredSession, storeTokens, apiErrorMessage }
 import { Preferences } from '@capacitor/preferences';
 import { initPushNotifications, unregisterPushToken } from '../services/pushNotifications';
 import { clearDiscoveryCache } from '../pages/DiscoveryPage';
-import { clearChatCache } from '../pages/ChatPage';
+import { clearChatCache } from '../services/chatCache';
+import { startNotifications, stopNotifications } from '../services/notifications';
 
 const AuthContext = createContext(null);
 
@@ -76,6 +77,13 @@ export function AuthProvider({ children }) {
     if (isAuthenticated && !loading) {
       initPushNotifications();
     }
+  }, [isAuthenticated, loading]);
+
+  // Canal de avisos em tempo real: aberto em qualquer tela enquanto houver login
+  useEffect(() => {
+    if (!isAuthenticated || loading) return undefined;
+    startNotifications();
+    return () => stopNotifications();
   }, [isAuthenticated, loading]);
 
   const login = async (email, password) => {

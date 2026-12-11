@@ -8,7 +8,7 @@ from rest_framework.views import APIView
 
 from .models import Match, Pass
 from .serializers import EndedMatchSerializer, MatchSerializer
-from .services import MatchService, expire_due_match_for
+from .services import MatchService, expire_due_match_for, load_current_match
 
 User = get_user_model()
 
@@ -66,16 +66,7 @@ class CurrentMatchView(APIView):
     permission_classes = (permissions.IsAuthenticated,)
 
     def get(self, request, *args, **kwargs):
-        expire_due_match_for(request.user)
-        match = Match.objects.filter(
-            (Q(user_1=request.user) | Q(user_2=request.user)) & Q(status='active')
-        ).select_related(
-            'user_1__profile', 'user_2__profile'
-        ).prefetch_related(
-            'user_1__profile__photos', 'user_2__profile__photos',
-            'user_1__profile__prompts', 'user_2__profile__prompts',
-        ).first()
-
+        match = load_current_match(request.user)
         if match:
             return Response(MatchSerializer(match).data)
         return Response({"message": "Nenhum match ativo."}, status=status.HTTP_204_NO_CONTENT)

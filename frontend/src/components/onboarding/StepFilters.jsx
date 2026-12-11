@@ -235,7 +235,7 @@ export default function StepFilters({ formData, setFormData }) {
         <button 
           type="button"
           onClick={() => setShowAdvanced(!showAdvanced)}
-          className="w-full p-5 flex items-center justify-between text-left hover:bg-[#1a1a2e] transition-colors"
+          className="w-full p-5 flex items-center justify-between text-left hover:bg-surface-2 transition-colors"
         >
           <div>
             <h3 className="font-semibold text-purple-300">Filtros Avançados (Sugestivos)</h3>
@@ -245,7 +245,7 @@ export default function StepFilters({ formData, setFormData }) {
         </button>
 
         {showAdvanced && (
-          <div className="p-5 border-t border-[rgba(139,92,246,0.15)] space-y-6 bg-[#16162a]/50">
+          <div className="p-5 border-t border-[rgba(139,92,246,0.15)] space-y-6 bg-surface/50">
             
             <div>
               <label className="block text-sm font-medium text-gray-400 mb-3">Altura (cm)</label>

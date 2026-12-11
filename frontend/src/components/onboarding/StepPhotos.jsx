@@ -128,7 +128,7 @@ export default function StepPhotos({ formData, setFormData }) {
           const photo = photos[index];
           return (
             <div key={index} className="flex flex-col gap-2">
-              <div className="relative aspect-[3/4] rounded-2xl overflow-hidden bg-[#16162a] border border-[rgba(139,92,246,0.15)] group">
+              <div className="relative aspect-[3/4] rounded-2xl overflow-hidden bg-surface border border-[rgba(139,92,246,0.15)] group">
                 {photo?.preview ? (
                   <>
                     <img src={photo.preview} alt="" className="w-full h-full object-cover" />
@@ -146,7 +146,7 @@ export default function StepPhotos({ formData, setFormData }) {
                     )}
                   </>
                 ) : (
-                  <label className="absolute inset-0 flex flex-col items-center justify-center cursor-pointer hover:bg-[#1a1a2e] transition-colors">
+                  <label className="absolute inset-0 flex flex-col items-center justify-center cursor-pointer hover:bg-surface-2 transition-colors">
                     <div className="w-10 h-10 rounded-full bg-purple-500/10 flex items-center justify-center mb-2">
                       <Camera className="w-5 h-5 text-purple-400" />
                     </div>
@@ -163,7 +163,7 @@ export default function StepPhotos({ formData, setFormData }) {
                   value={photo.caption || ''}
                   onChange={(e) => handleCaptionChange(index, e.target.value)}
                   placeholder="Escreva uma legenda..."
-                  className="w-full bg-[#16162a] border border-[rgba(139,92,246,0.15)] rounded-xl px-3 py-2 text-xs text-gray-200 placeholder-gray-500 focus:outline-none focus:border-purple-500"
+                  className="w-full bg-surface border border-[rgba(139,92,246,0.15)] rounded-xl px-3 py-2 text-xs text-gray-200 placeholder-gray-500 focus:outline-none focus:border-purple-500"
                   maxLength={150}
                 />
               )}

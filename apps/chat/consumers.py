@@ -133,7 +133,35 @@ class ChatConsumer(AsyncWebsocketConsumer):
             self.room_group_name,
             {'type': 'chat_message', **msg_data, 'message': message, 'client_id': client_id},
         )
-        await database_sync_to_async(self.send_push_if_absent)(message, msg_data['sender_name'])
+
+        # Destinatário fora do chat: a mensagem segue pelo canal de avisos (o app
+        # guarda e mostra na hora ao abrir a conversa) e por push.
+        if not await database_sync_to_async(presence.is_present)(self.match_id, self.other_user_id):
+            await self.notify_recipient(message, msg_data)
+            await database_sync_to_async(self.send_push)(message, msg_data['sender_name'])
+
+    async def notify_recipient(self, message, msg_data):
+        try:
+            await self.channel_layer.group_send(f'user_notifications_{self.other_user_id}', {
+                'type': 'notification_message',
+                'message': {
+                    'type': 'new_message',
+                    'match_id': int(self.match_id),
+                    'message': {
+                        'id': msg_data['msg_id'],
+                        'content': message,
+                        'created_at': msg_data['created_at'],
+                        'sender_id': msg_data['sender_id'],
+                        'sender_name': msg_data['sender_name'],
+                        'is_read': False,
+                        'kind': msg_data['kind'],
+                        'context': '',
+                        'reactions': {},
+                    },
+                },
+            })
+        except Exception as e:  # o aviso é um extra: a mensagem já está salva
+            logger.warning(f'Falha ao avisar destinatário pelo canal de avisos: {e}')
 
     async def handle_reaction(self, message_id, emoji):
         if emoji not in ALLOWED_REACTIONS and emoji not in (None, ''):
@@ -239,10 +267,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
             MessageReaction.objects.update_or_create(message=message, user=self.user, defaults={'emoji': emoji})
         return message.id
 
-    def send_push_if_absent(self, message_text, sender_name):
-        """Push só quando o destinatário não está com o chat aberto."""
-        if presence.is_present(self.match_id, self.other_user_id):
-            return
+    def send_push(self, message_text, sender_name):
+        """Push para o destinatário (chamado só quando ele não está com o chat aberto)."""
         try:
             from apps.notifications.services import send_push_to_user
             recipient = User.objects.select_related('profile').get(pk=self.other_user_id)

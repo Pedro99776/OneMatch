@@ -1,7 +1,7 @@
 import logging
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import OuterRef, Q, Subquery, prefetch_related_objects
 from django.utils import timezone
 
 from apps.accounts.models import Profile
@@ -243,6 +243,38 @@ def expire_match_if_due(match) -> bool:
     if Message.objects.filter(conversation__match=match, kind=Message.KIND_TEXT).exists():
         return False
     return MatchService.unmatch(None, match.id, reason='first_message_timeout', status='expired')
+
+
+def load_current_match(user):
+    """
+    Match ativo com tudo o que o app mostra, em poucas consultas:
+    - a data da última mensagem de texto vem junto, numa subconsulta;
+    - fotos e perguntas dos dois perfis vêm numa consulta cada.
+    Já expira o match se o prazo da primeira mensagem passou (retorna None).
+    """
+    from apps.chat.models import Message
+    from .rules import FIRST_MESSAGE_WINDOW
+
+    last_text = (
+        Message.objects.filter(conversation__match=OuterRef('pk'), kind=Message.KIND_TEXT)
+        .order_by('-created_at').values('created_at')[:1]
+    )
+    match = (
+        Match.objects.filter((Q(user_1=user) | Q(user_2=user)) & Q(status='active'))
+        .select_related('user_1__profile', 'user_2__profile')
+        .annotate(last_text_at=Subquery(last_text))
+        .first()
+    )
+    if not match:
+        return None
+    if match.last_text_at is None and timezone.now() >= match.created_at + FIRST_MESSAGE_WINDOW:
+        MatchService.unmatch(None, match.id, reason='first_message_timeout', status='expired')
+        return None
+
+    match._last_text_at = match.last_text_at  # usado pelo MatchSerializer
+    profiles = [p for p in (getattr(match.user_1, 'profile', None), getattr(match.user_2, 'profile', None)) if p]
+    prefetch_related_objects(profiles, 'photos', 'prompts')
+    return match
 
 
 def expire_due_match_for(user) -> bool:

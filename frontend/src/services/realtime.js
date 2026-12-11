@@ -23,12 +23,22 @@ function wsBaseUrl() {
  * assim o JWT nunca vai na URL e um token expirado não impede a conexão.
  *
  * @param {string} path ex.: '/ws/chat/12/'
+ * @param {Promise<string>|null} ticketPromise ticket já pedido (ver fetchWsTicket)
  * @returns {Promise<WebSocket|null>} null se não houver sessão
  */
-export async function openAuthenticatedSocket(path) {
+/**
+ * Pede um ticket de WebSocket. Permite pedir antes de saber o endereço da
+ * conexão (em paralelo com outras chamadas) e passar em options.ticket.
+ */
+export async function fetchWsTicket() {
+  const { data } = await authAPI.getWsTicket();
+  return data.ticket;
+}
+
+export async function openAuthenticatedSocket(path, ticketPromise = null) {
   try {
-    const { data } = await authAPI.getWsTicket();
-    return new WebSocket(`${wsBaseUrl()}${path}?ticket=${encodeURIComponent(data.ticket)}`);
+    const ticket = ticketPromise ? await ticketPromise : await fetchWsTicket();
+    return new WebSocket(`${wsBaseUrl()}${path}?ticket=${encodeURIComponent(ticket)}`);
   } catch (err) {
     if (err?.response?.status === 401) return null;
     throw err;
@@ -46,10 +56,12 @@ export async function openAuthenticatedSocket(path) {
  *
  * @param {string} path
  * @param {{onOpen?:(ws:WebSocket, isReconnect:boolean)=>void, onMessage?:(data:any)=>void, onClose?:(ev:CloseEvent)=>void}} handlers
- * @param {{closeWhenHidden?: boolean}} options
+ * @param {{closeWhenHidden?: boolean, ticket?: Promise<string>}} options
+ *   ticket: ticket já pedido, usado só na primeira conexão
  */
 export function createReconnectingSocket(path, handlers = {}, options = {}) {
   let ws = null;
+  let firstTicket = options.ticket || null;
   let closedByUser = false;
   let retry = 0;
   let timer = null;
@@ -70,7 +82,9 @@ export function createReconnectingSocket(path, handlers = {}, options = {}) {
     connecting = true;
     let socket = null;
     try {
-      socket = await openAuthenticatedSocket(path);
+      const ticket = firstTicket;
+      firstTicket = null; // reconexões pedem um ticket novo
+      socket = await openAuthenticatedSocket(path, ticket);
     } catch {
       socket = null;
     } finally {

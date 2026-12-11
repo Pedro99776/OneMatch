@@ -5,11 +5,14 @@ import {
   UserX, Flag, HeartCrack, Eye, WifiOff,
 } from 'lucide-react';
 import { matchingAPI, chatAPI, safetyAPI, apiErrorMessage } from '../services/api';
-import { createReconnectingSocket } from '../services/realtime';
+import { createReconnectingSocket, fetchWsTicket } from '../services/realtime';
+import { chatCache, mergeMessages, setChatUnread } from '../services/chatCache';
+import { onNotification } from '../services/notifications';
 import { getUnseenEndedMatch, markEndedMatchSeen } from '../services/endedMatch';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import ProfilePreviewModal from '../components/profile/ProfilePreviewModal';
+import NavSidebar from '../components/NavSidebar';
 import MessageBubble from '../components/chat/MessageBubble';
 import UnmatchModal from '../components/chat/UnmatchModal';
 import MatchEndedScreen from '../components/chat/MatchEndedScreen';
@@ -20,17 +23,6 @@ const PAGE_SIZE = 50; // igual ao servidor
 const MAX_LENGTH = 2000;
 const PING_INTERVAL_MS = 45000; // mantém a presença viva (TTL de 120 s no servidor)
 const SEND_TIMEOUT_MS = 12000; // sem confirmação nesse tempo -> "não enviada"
-
-// Cache do módulo: abre o chat na hora ao voltar para a tela
-let cachedMatch = null;
-let cachedMessages = [];
-let cacheEpoch = 0; // muda a cada logout: respostas antigas são descartadas
-
-export function clearChatCache() {
-  cacheEpoch++;
-  cachedMatch = null;
-  cachedMessages = [];
-}
 
 // ---------------------------------------------------------------------------
 // Utilidades
@@ -68,21 +60,6 @@ function formatRemaining(ms) {
 
 const newClientId = () => `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
-/** Junta mensagens confirmadas (por id) e mantém as pendentes no fim. */
-function mergeMessages(current, incoming) {
-  const byId = new Map();
-  current.filter((m) => typeof m.id === 'number').forEach((m) => byId.set(m.id, m));
-  incoming.forEach((m) => byId.set(m.id, { ...byId.get(m.id), ...m, reactions: m.reactions || {} }));
-  const confirmed = [...byId.values()].sort((a, b) => a.id - b.id);
-
-  // Pendente que na verdade chegou ao servidor (a confirmação se perdeu na queda)
-  const pending = current.filter((m) => typeof m.id !== 'number').filter((p) => !confirmed.some(
-    (c) => c.sender_id === p.sender_id && c.content === p.content
-      && Math.abs(new Date(c.created_at) - new Date(p.created_at)) < 120000,
-  ));
-  return [...confirmed, ...pending];
-}
-
 // ---------------------------------------------------------------------------
 // Página
 // ---------------------------------------------------------------------------
@@ -93,10 +70,10 @@ export default function ChatPage() {
   const navigate = useNavigate();
   const myId = profile?.user_id;
 
-  const [match, setMatch] = useState(cachedMatch);
-  const [messages, setMessages] = useState(cachedMessages);
-  const [isLoading, setIsLoading] = useState(!cachedMatch);
-  const [hasMore, setHasMore] = useState(cachedMessages.length >= PAGE_SIZE);
+  const [match, setMatch] = useState(chatCache.match);
+  const [messages, setMessages] = useState(chatCache.messages);
+  const [isLoading, setIsLoading] = useState(!chatCache.match);
+  const [hasMore, setHasMore] = useState(chatCache.messages.length >= PAGE_SIZE);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [newMessage, setNewMessage] = useState('');
   const [isOtherTyping, setIsOtherTyping] = useState(false);
@@ -127,7 +104,7 @@ export default function ChatPage() {
   const updateMessages = useCallback((updater) => {
     setMessages((prev) => {
       const next = typeof updater === 'function' ? updater(prev) : updater;
-      cachedMessages = next;
+      chatCache.messages = next;
       return next;
     });
   }, []);
@@ -265,32 +242,43 @@ export default function ChatPage() {
   useEffect(() => {
     let alive = true;
     let pingTimer = null;
-    const epoch = cacheEpoch;
+    const epoch = chatCache.epoch;
+
+    const applyLatest = (data) => {
+      updateMessages((prev) => mergeMessages(prev, data));
+      if (messagesRef.current.length <= data.length) setHasMore(data.length >= PAGE_SIZE);
+    };
 
     const refetchLatest = async (matchId) => {
       try {
         const { data } = await chatAPI.getMessages(matchId);
-        if (!alive || epoch !== cacheEpoch) return;
-        updateMessages((prev) => mergeMessages(prev, data));
-        if (messagesRef.current.length <= data.length) setHasMore(data.length >= PAGE_SIZE);
+        if (!alive || epoch !== chatCache.epoch) return;
+        applyLatest(data);
       } catch {
         // mantém o que já está na tela
       }
     };
 
     const start = async () => {
+      // O ticket do tempo real é pedido junto com os dados do chat, não depois
+      const ticketPromise = fetchWsTicket();
+      ticketPromise.catch(() => {}); // sem ticket, o socket pede outro ao conectar
+
       let current;
+      let latest = null;
       try {
-        const resp = await matchingAPI.getCurrentMatch();
-        if (!alive || epoch !== cacheEpoch) return;
-        current = resp.status === 200 ? resp.data : null;
+        // Match + últimas mensagens num pedido só
+        const resp = await chatAPI.getCurrent();
+        if (!alive || epoch !== chatCache.epoch) return;
+        current = resp.status === 200 ? resp.data.match : null;
+        latest = resp.status === 200 ? resp.data.messages : null;
       } catch {
         // Sem rede: usa o cache, se houver
-        current = cachedMatch;
+        current = chatCache.match;
       }
 
       if (!current?.id) {
-        cachedMatch = null;
+        chatCache.match = null;
         await loadProfile();
         const info = await getUnseenEndedMatch();
         if (!alive) return;
@@ -300,13 +288,14 @@ export default function ChatPage() {
         return;
       }
 
-      if (cachedMatch?.id !== current.id) {
-        cachedMessages = [];
+      if (chatCache.match?.id !== current.id) {
+        chatCache.messages = [];
         setMessages([]);
       }
-      cachedMatch = current;
+      chatCache.match = current;
       setMatch(current);
-      await refetchLatest(current.id);
+      if (latest) applyLatest(latest);
+      else await refetchLatest(current.id);
       if (!alive) return;
       setIsLoading(false);
 
@@ -324,7 +313,7 @@ export default function ChatPage() {
           clearInterval(pingTimer);
           setConnected(false);
         },
-      }, { closeWhenHidden: true });
+      }, { closeWhenHidden: true, ticket: ticketPromise });
     };
     start();
 
@@ -346,9 +335,24 @@ export default function ChatPage() {
     return () => clearInterval(t);
   }, []);
 
+  // Com o app em segundo plano o socket do chat fecha, e a mensagem chega pelo
+  // canal de avisos: entra na conversa aberta na mesma hora.
+  useEffect(() => {
+    setChatUnread(false);
+    return onNotification((data) => {
+      if (data.type === 'new_message' && data.message && data.match_id === chatCache.match?.id) {
+        updateMessages((prev) => mergeMessages(prev, [data.message]));
+      }
+    });
+  }, [updateMessages]);
+
   // Marca como lida ao voltar para o app
   useEffect(() => {
-    const onVisible = () => document.visibilityState === 'visible' && emitMarkRead();
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      setChatUnread(false);
+      emitMarkRead();
+    };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [emitMarkRead]);
@@ -441,8 +445,8 @@ export default function ChatPage() {
       await matchingAPI.unmatch(match.id, { reason, farewell });
       await markEndedMatchSeen(match.id);
       socketRef.current?.close();
-      cachedMatch = null;
-      cachedMessages = [];
+      chatCache.match = null;
+      chatCache.messages = [];
       await loadProfile();
       navigate('/discover', { replace: true });
     } catch (err) {
@@ -455,8 +459,8 @@ export default function ChatPage() {
   const leaveAfterSafetyAction = async (message) => {
     await markEndedMatchSeen(match?.id);
     socketRef.current?.close();
-    cachedMatch = null;
-    cachedMessages = [];
+    chatCache.match = null;
+    chatCache.messages = [];
     await loadProfile();
     toast.success(message);
     navigate('/discover', { replace: true });
@@ -547,8 +551,8 @@ export default function ChatPage() {
         ended={ended}
         onContinue={async () => {
           await markEndedMatchSeen(ended.id);
-          cachedMatch = null;
-          cachedMessages = [];
+          chatCache.match = null;
+          chatCache.messages = [];
           navigate('/discover', { replace: true });
         }}
       />
@@ -557,7 +561,7 @@ export default function ChatPage() {
 
   if (isLoading || !match) {
     return (
-      <div className="min-h-dvh bg-[#0a0a0f] flex items-center justify-center">
+      <div className="min-h-dvh bg-canvas flex items-center justify-center">
         <div className="flex flex-col items-center gap-4 animate-fade-in">
           <Loader2 className="w-10 h-10 text-purple-400 animate-spin" />
           <p className="text-gray-400">Carregando conversa...</p>
@@ -569,252 +573,258 @@ export default function ChatPage() {
   const activity = otherUser?.activity_status;
 
   return (
-    <div className="h-dvh bg-[#0a0a0f] flex flex-col">
-      {/* Cabeçalho */}
-      <header
-        className="flex items-center gap-3 px-4 pb-3 glass-strong border-b border-[rgba(139,92,246,0.15)] flex-shrink-0 relative z-30"
-        style={{ paddingTop: 'calc(var(--sat) + 14px)' }}
-      >
-        <button onClick={() => navigate('/discover')} className="p-1 text-gray-400 hover:text-gray-100 transition-colors" aria-label="Voltar">
-          <ArrowLeft className="w-6 h-6" />
-        </button>
-
-        <button
-          type="button"
-          className="flex items-center gap-3 flex-1 min-w-0 text-left hover:bg-white/5 rounded-xl p-1 transition-colors"
-          onClick={() => setShowProfile(true)}
-        >
-          <div className="relative w-10 h-10 flex-shrink-0">
-            <div className="w-10 h-10 rounded-full overflow-hidden border-2 border-purple-500/30">
-              {otherPhoto ? (
-                <img src={otherPhoto} alt={otherUser?.display_name} className="w-full h-full object-cover" />
-              ) : (
-                <div className="w-full h-full gradient-bg flex items-center justify-center"><User className="w-5 h-5 text-white" /></div>
-              )}
-            </div>
-            {activity === 'online' && (
-              <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-green-400 border-2 border-[#12121a]" />
-            )}
-          </div>
-          <div className="min-w-0">
-            <h2 className="text-sm font-semibold truncate flex items-center gap-1">
-              {otherUser?.display_name || 'Seu match'}
-              {otherUser?.is_verified && <BadgeCheck className="w-4 h-4 text-sky-400 flex-shrink-0" aria-label="Perfil verificado" />}
-            </h2>
-            {isOtherTyping ? (
-              <span className="text-xs text-purple-400 italic">digitando...</span>
-            ) : (
-              <span className="text-xs text-gray-500">{ACTIVITY_LABEL[activity] || 'Toque para ver o perfil'}</span>
-            )}
-          </div>
-        </button>
-
-        <div className="relative">
-          <button
-            onClick={() => setMenuOpen((v) => !v)}
-            className="p-2 rounded-xl text-gray-400 hover:text-gray-100 hover:bg-white/5 transition-all"
-            aria-label="Mais opções"
-            aria-expanded={menuOpen}
+    <div className="h-dvh bg-canvas flex overflow-hidden">
+      <NavSidebar />
+      {/* No computador, a conversa fica numa coluna central com a barra lateral */}
+      <div className="flex-1 min-w-0 flex justify-center md:bg-surface-sunken">
+        <div className="h-full w-full md:max-w-[760px] flex flex-col bg-canvas md:border-x md:border-line/10 relative">
+          {/* Cabeçalho */}
+          <header
+            className="flex items-center gap-3 px-4 pb-3 glass-strong border-b border-line/15 flex-shrink-0 relative z-30"
+            style={{ paddingTop: 'calc(var(--sat) + 14px)' }}
           >
-            <MoreVertical className="w-5 h-5" />
-          </button>
-          {menuOpen && (
-            <>
-              <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} />
-              <div className="absolute right-0 top-full mt-2 z-50 w-56 glass-strong rounded-2xl p-1.5 shadow-2xl animate-fade-in" role="menu">
-                <MenuItem icon={Eye} label="Ver perfil" onClick={() => { setMenuOpen(false); setShowProfile(true); }} />
-                <MenuItem icon={HeartCrack} label="Encerrar match" onClick={() => { setMenuOpen(false); setShowUnmatch(true); }} />
-                <div className="h-px bg-[rgba(139,92,246,0.15)] my-1" />
-                <MenuItem icon={UserX} label="Bloquear" danger onClick={() => { setMenuOpen(false); setConfirmBlock(true); }} />
-                <MenuItem icon={Flag} label="Denunciar" danger onClick={() => { setMenuOpen(false); setShowReport(true); }} />
-              </div>
-            </>
-          )}
-        </div>
-      </header>
-
-      {/* Avisos */}
-      {!connected && (
-        <div className="flex items-center justify-center gap-2 px-4 py-1.5 text-xs bg-amber-500/10 text-amber-400 border-b border-amber-500/20 flex-shrink-0">
-          <WifiOff className="w-3.5 h-3.5" /> Reconectando... suas mensagens saem assim que a conexão voltar.
-        </div>
-      )}
-      {deadline && (
-        <div className="flex items-center gap-2 px-4 py-2 text-xs bg-purple-500/10 text-purple-300 border-b border-[rgba(139,92,246,0.15)] flex-shrink-0">
-          <Clock className="w-4 h-4 flex-shrink-0" />
-          <span>
-            Faltam <strong>{formatRemaining(deadline - now)}</strong> para a primeira mensagem. Sem ela, o match expira e vocês voltam a explorar.
-          </span>
-        </div>
-      )}
-      {!deadline && isStale && (
-        <div className="flex items-center gap-2 px-4 py-2 text-xs bg-white/5 text-gray-400 border-b border-[rgba(139,92,246,0.15)] flex-shrink-0">
-          <Sparkles className="w-4 h-4 flex-shrink-0 text-purple-400" />
-          <span>A conversa está parada há mais de uma semana. Puxe um assunto abaixo, ou encerre com carinho pelo menu.</span>
-        </div>
-      )}
-
-      {/* Mensagens */}
-      <div ref={listRef} onScroll={handleScroll} className="flex-1 overflow-y-auto px-4 py-4 overscroll-contain">
-        {loadingOlder && (
-          <div className="flex justify-center py-2"><Loader2 className="w-5 h-5 animate-spin text-purple-400" /></div>
-        )}
-        {!hasMore && messages.length >= PAGE_SIZE && (
-          <p className="text-center text-[11px] text-gray-600 py-2">Início da conversa</p>
-        )}
-
-        {messages.length === 0 && (
-          <div className="flex flex-col items-center justify-center text-center py-12 h-full animate-fade-in">
-            <div className="w-16 h-16 rounded-full gradient-bg flex items-center justify-center mb-4 animate-pulse-glow">
-              <svg viewBox="0 0 24 24" className="w-8 h-8 text-white fill-white" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-                <path d="M12 21.593c-5.63-5.539-11-10.297-11-14.402 0-3.791 3.068-5.191 5.281-5.191 1.312 0 4.151.501 5.719 4.457 1.59-3.968 4.464-4.447 5.726-4.447 2.54 0 5.274 1.621 5.274 5.181 0 4.069-5.136 8.625-11 14.402z" />
-              </svg>
-            </div>
-            <h3 className="font-semibold text-lg mb-2">Vocês deram match!</h3>
-            <p className="text-gray-400 text-sm max-w-xs">
-              Este é o seu único match agora. Mande a primeira mensagem e comece uma conexão de verdade.
-            </p>
-          </div>
-        )}
-
-        {messages.map((msg, index) => {
-          const prevMsg = messages[index - 1];
-          const nextMsg = messages[index + 1];
-          const isMine = msg.sender_id === myId;
-          const isFirstInGroup = !prevMsg || prevMsg.sender_id !== msg.sender_id || prevMsg.kind !== msg.kind;
-          const isLastInGroup = !nextMsg || nextMsg.sender_id !== msg.sender_id || nextMsg.kind !== msg.kind;
-          const showDateSep = msg.created_at && (!prevMsg || !isSameDay(prevMsg.created_at, msg.created_at));
-          return (
-            <div key={msg.client_id || msg.id}>
-              {showDateSep && (
-                <div className="flex items-center gap-3 my-4">
-                  <div className="flex-1 h-px bg-[rgba(139,92,246,0.15)]" />
-                  <span className="text-xs text-gray-500 font-medium px-2">{formatDateSeparator(msg.created_at)}</span>
-                  <div className="flex-1 h-px bg-[rgba(139,92,246,0.15)]" />
-                </div>
-              )}
-              <MessageBubble
-                msg={msg}
-                isMine={isMine}
-                myId={myId}
-                isFirstInGroup={isFirstInGroup}
-                isLastInGroup={isLastInGroup}
-                wasRead={isMine && msg.is_read}
-                contextLabel={msg.kind === 'like_comment' ? likeCommentLabel(msg) : null}
-                canReact={connected}
-                onReact={react}
-                onRetry={retryMessage}
-              />
-            </div>
-          );
-        })}
-
-        {isOtherTyping && (
-          <div className="flex justify-start mb-3 animate-fade-in" aria-live="polite">
-            <div className="bg-[#1a1a2e] border border-[rgba(139,92,246,0.15)] px-4 py-3 rounded-2xl rounded-bl-md flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-purple-400 animate-bounce" style={{ animationDelay: '0ms' }} />
-              <span className="w-2 h-2 rounded-full bg-purple-400 animate-bounce" style={{ animationDelay: '150ms' }} />
-              <span className="w-2 h-2 rounded-full bg-purple-400 animate-bounce" style={{ animationDelay: '300ms' }} />
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Sugestões de assunto: conversa vazia ou parada */}
-      {(!hasTextMessage || isStale) && !newMessage && (
-        <div className="flex gap-2 overflow-x-auto hide-scrollbar px-4 py-2 border-t border-[rgba(139,92,246,0.1)] flex-shrink-0">
-          {suggestions.map((s) => (
-            <button
-              key={s.key}
-              type="button"
-              onClick={() => applySuggestion(s.text)}
-              className="flex-shrink-0 max-w-[240px] truncate px-3 py-2 rounded-full text-xs border border-[rgba(139,92,246,0.3)] text-purple-300 hover:bg-purple-500/10 transition-colors"
-            >
-              💬 {s.label}
+            <button onClick={() => navigate('/discover')} className="md:hidden p-1 text-gray-400 hover:text-gray-100 transition-colors" aria-label="Voltar">
+              <ArrowLeft className="w-6 h-6" />
             </button>
-          ))}
-        </div>
-      )}
 
-      {/* Campo de mensagem */}
-      <form
-        onSubmit={sendMessage}
-        className="flex items-end gap-3 px-4 pt-3 border-t border-[rgba(139,92,246,0.15)] bg-[#12121a] flex-shrink-0"
-        style={{ paddingBottom: 'max(0.75rem, calc(var(--sab) + 0.5rem))' }}
-      >
-        <div className="flex-1 min-w-0">
-          <textarea
-            id="chat-input"
-            ref={inputRef}
-            rows={1}
-            value={newMessage}
-            onChange={handleInputChange}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                sendMessage();
-              }
-            }}
-            placeholder="Escreva uma mensagem..."
-            className="input-field w-full !rounded-3xl resize-none !py-3 leading-snug"
-            autoComplete="off"
-            maxLength={MAX_LENGTH}
-            aria-label="Mensagem"
-          />
-          {newMessage.length > MAX_LENGTH - 200 && (
-            <p className="text-[11px] text-gray-500 text-right mt-1">{newMessage.length}/{MAX_LENGTH}</p>
+            <button
+              type="button"
+              className="flex items-center gap-3 flex-1 min-w-0 text-left hover:bg-fg/5 rounded-xl p-1 transition-colors"
+              onClick={() => setShowProfile(true)}
+            >
+              <div className="relative w-10 h-10 flex-shrink-0">
+                <div className="w-10 h-10 rounded-full overflow-hidden border-2 border-purple-500/30">
+                  {otherPhoto ? (
+                    <img src={otherPhoto} alt={otherUser?.display_name} className="w-full h-full object-cover" />
+                  ) : (
+                    <div className="w-full h-full gradient-bg flex items-center justify-center"><User className="w-5 h-5 text-white" /></div>
+                  )}
+                </div>
+                {activity === 'online' && (
+                  <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-green-400 border-2 border-surface-sunken" />
+                )}
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold truncate flex items-center gap-1">
+                  {otherUser?.display_name || 'Seu match'}
+                  {otherUser?.is_verified && <BadgeCheck className="w-4 h-4 text-sky-400 flex-shrink-0" aria-label="Perfil verificado" />}
+                </h2>
+                {isOtherTyping ? (
+                  <span className="text-xs text-purple-400 italic">digitando...</span>
+                ) : (
+                  <span className="text-xs text-gray-500">{ACTIVITY_LABEL[activity] || 'Toque para ver o perfil'}</span>
+                )}
+              </div>
+            </button>
+
+            <div className="relative">
+              <button
+                onClick={() => setMenuOpen((v) => !v)}
+                className="p-2 rounded-xl text-gray-400 hover:text-gray-100 hover:bg-fg/5 transition-all"
+                aria-label="Mais opções"
+                aria-expanded={menuOpen}
+              >
+                <MoreVertical className="w-5 h-5" />
+              </button>
+              {menuOpen && (
+                <>
+                  <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} />
+                  <div className="absolute right-0 top-full mt-2 z-50 w-56 glass-strong rounded-2xl p-1.5 shadow-2xl animate-fade-in" role="menu">
+                    <MenuItem icon={Eye} label="Ver perfil" onClick={() => { setMenuOpen(false); setShowProfile(true); }} />
+                    <MenuItem icon={HeartCrack} label="Encerrar match" onClick={() => { setMenuOpen(false); setShowUnmatch(true); }} />
+                    <div className="h-px bg-[rgba(139,92,246,0.15)] my-1" />
+                    <MenuItem icon={UserX} label="Bloquear" danger onClick={() => { setMenuOpen(false); setConfirmBlock(true); }} />
+                    <MenuItem icon={Flag} label="Denunciar" danger onClick={() => { setMenuOpen(false); setShowReport(true); }} />
+                  </div>
+                </>
+              )}
+            </div>
+          </header>
+
+          {/* Avisos */}
+          {!connected && (
+            <div className="flex items-center justify-center gap-2 px-4 py-1.5 text-xs bg-amber-500/10 text-amber-400 border-b border-amber-500/20 flex-shrink-0">
+              <WifiOff className="w-3.5 h-3.5" /> Reconectando... suas mensagens saem assim que a conexão voltar.
+            </div>
+          )}
+          {deadline && (
+            <div className="flex items-center gap-2 px-4 py-2 text-xs bg-purple-500/10 text-purple-300 border-b border-line/15 flex-shrink-0">
+              <Clock className="w-4 h-4 flex-shrink-0" />
+              <span>
+                Faltam <strong>{formatRemaining(deadline - now)}</strong> para a primeira mensagem. Sem ela, o match expira e vocês voltam a explorar.
+              </span>
+            </div>
+          )}
+          {!deadline && isStale && (
+            <div className="flex items-center gap-2 px-4 py-2 text-xs bg-fg/5 text-gray-400 border-b border-line/15 flex-shrink-0">
+              <Sparkles className="w-4 h-4 flex-shrink-0 text-purple-400" />
+              <span>A conversa está parada há mais de uma semana. Puxe um assunto abaixo, ou encerre com carinho pelo menu.</span>
+            </div>
+          )}
+
+          {/* Mensagens */}
+          <div ref={listRef} onScroll={handleScroll} className="flex-1 overflow-y-auto px-4 py-4 overscroll-contain">
+            {loadingOlder && (
+              <div className="flex justify-center py-2"><Loader2 className="w-5 h-5 animate-spin text-purple-400" /></div>
+            )}
+            {!hasMore && messages.length >= PAGE_SIZE && (
+              <p className="text-center text-[11px] text-gray-600 py-2">Início da conversa</p>
+            )}
+
+            {messages.length === 0 && (
+              <div className="flex flex-col items-center justify-center text-center py-12 h-full animate-fade-in">
+                <div className="w-16 h-16 rounded-full gradient-bg flex items-center justify-center mb-4 animate-pulse-glow">
+                  <svg viewBox="0 0 24 24" className="w-8 h-8 text-white fill-white" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                    <path d="M12 21.593c-5.63-5.539-11-10.297-11-14.402 0-3.791 3.068-5.191 5.281-5.191 1.312 0 4.151.501 5.719 4.457 1.59-3.968 4.464-4.447 5.726-4.447 2.54 0 5.274 1.621 5.274 5.181 0 4.069-5.136 8.625-11 14.402z" />
+                  </svg>
+                </div>
+                <h3 className="font-semibold text-lg mb-2">Vocês deram match!</h3>
+                <p className="text-gray-400 text-sm max-w-xs">
+                  Este é o seu único match agora. Mande a primeira mensagem e comece uma conexão de verdade.
+                </p>
+              </div>
+            )}
+
+            {messages.map((msg, index) => {
+              const prevMsg = messages[index - 1];
+              const nextMsg = messages[index + 1];
+              const isMine = msg.sender_id === myId;
+              const isFirstInGroup = !prevMsg || prevMsg.sender_id !== msg.sender_id || prevMsg.kind !== msg.kind;
+              const isLastInGroup = !nextMsg || nextMsg.sender_id !== msg.sender_id || nextMsg.kind !== msg.kind;
+              const showDateSep = msg.created_at && (!prevMsg || !isSameDay(prevMsg.created_at, msg.created_at));
+              return (
+                <div key={msg.client_id || msg.id}>
+                  {showDateSep && (
+                    <div className="flex items-center gap-3 my-4">
+                      <div className="flex-1 h-px bg-[rgba(139,92,246,0.15)]" />
+                      <span className="text-xs text-gray-500 font-medium px-2">{formatDateSeparator(msg.created_at)}</span>
+                      <div className="flex-1 h-px bg-[rgba(139,92,246,0.15)]" />
+                    </div>
+                  )}
+                  <MessageBubble
+                    msg={msg}
+                    isMine={isMine}
+                    myId={myId}
+                    isFirstInGroup={isFirstInGroup}
+                    isLastInGroup={isLastInGroup}
+                    wasRead={isMine && msg.is_read}
+                    contextLabel={msg.kind === 'like_comment' ? likeCommentLabel(msg) : null}
+                    canReact={connected}
+                    onReact={react}
+                    onRetry={retryMessage}
+                  />
+                </div>
+              );
+            })}
+
+            {isOtherTyping && (
+              <div className="flex justify-start mb-3 animate-fade-in" aria-live="polite">
+                <div className="bg-surface-2 border border-line/15 px-4 py-3 rounded-2xl rounded-bl-md flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-purple-400 animate-bounce" style={{ animationDelay: '0ms' }} />
+                  <span className="w-2 h-2 rounded-full bg-purple-400 animate-bounce" style={{ animationDelay: '150ms' }} />
+                  <span className="w-2 h-2 rounded-full bg-purple-400 animate-bounce" style={{ animationDelay: '300ms' }} />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Sugestões de assunto: conversa vazia ou parada */}
+          {(!hasTextMessage || isStale) && !newMessage && (
+            <div className="flex gap-2 overflow-x-auto hide-scrollbar px-4 py-2 border-t border-line/10 flex-shrink-0">
+              {suggestions.map((s) => (
+                <button
+                  key={s.key}
+                  type="button"
+                  onClick={() => applySuggestion(s.text)}
+                  className="flex-shrink-0 max-w-[240px] truncate px-3 py-2 rounded-full text-xs border border-line/30 text-purple-300 hover:bg-purple-500/10 transition-colors"
+                >
+                  💬 {s.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Campo de mensagem */}
+          <form
+            onSubmit={sendMessage}
+            className="flex items-end gap-3 px-4 pt-3 border-t border-line/15 bg-surface-sunken flex-shrink-0"
+            style={{ paddingBottom: 'max(0.75rem, calc(var(--sab) + 0.5rem))' }}
+          >
+            <div className="flex-1 min-w-0">
+              <textarea
+                id="chat-input"
+                ref={inputRef}
+                rows={1}
+                value={newMessage}
+                onChange={handleInputChange}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    sendMessage();
+                  }
+                }}
+                placeholder="Escreva uma mensagem..."
+                className="input-field w-full !rounded-3xl resize-none !py-3 leading-snug"
+                autoComplete="off"
+                maxLength={MAX_LENGTH}
+                aria-label="Mensagem"
+              />
+              {newMessage.length > MAX_LENGTH - 200 && (
+                <p className="text-[11px] text-gray-500 text-right mt-1">{newMessage.length}/{MAX_LENGTH}</p>
+              )}
+            </div>
+            <button
+              id="chat-send"
+              type="submit"
+              disabled={!newMessage.trim()}
+              className="w-12 h-12 mb-0.5 rounded-full gradient-bg flex items-center justify-center text-white disabled:opacity-30 hover:scale-105 active:scale-95 transition-transform flex-shrink-0"
+              aria-label="Enviar"
+            >
+              <Send className="w-5 h-5" />
+            </button>
+          </form>
+
+          {/* Modais */}
+          {showUnmatch && (
+            <UnmatchModal
+              partnerName={otherUser?.display_name}
+              busy={isUnmatching}
+              onCancel={() => setShowUnmatch(false)}
+              onConfirm={handleUnmatch}
+            />
+          )}
+
+          {confirmBlock && (
+            <Portal><div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-6 animate-fade-in">
+              <div className="glass-strong rounded-2xl p-6 max-w-sm w-full animate-fade-in-up">
+                <h3 className="text-lg font-bold mb-2">Bloquear {otherUser?.display_name}?</h3>
+                <p className="text-sm text-gray-400 mb-6 leading-relaxed">
+                  O match é encerrado e vocês não vão mais se ver no app. A pessoa não é avisada do bloqueio. Você pode desbloquear depois em Perfil.
+                </p>
+                <div className="flex gap-3">
+                  <button onClick={() => setConfirmBlock(false)} className="back-button-intercept btn-secondary flex-1 !py-3"><span>Cancelar</span></button>
+                  <button onClick={handleBlock} className="flex-1 py-3 rounded-full bg-red-600 text-white font-semibold hover:bg-red-500 transition-colors">
+                    Bloquear
+                  </button>
+                </div>
+              </div>
+            </div></Portal>
+          )}
+
+          {showReport && otherUser && (
+            <ReportModal
+              userId={otherUser.user_id}
+              name={otherUser.display_name}
+              onClose={() => setShowReport(false)}
+              onDone={handleReported}
+            />
+          )}
+
+          {showProfile && otherUser && (
+            <ProfilePreviewModal profile={otherUser} onClose={() => setShowProfile(false)} />
           )}
         </div>
-        <button
-          id="chat-send"
-          type="submit"
-          disabled={!newMessage.trim()}
-          className="w-12 h-12 mb-0.5 rounded-full gradient-bg flex items-center justify-center text-white disabled:opacity-30 hover:scale-105 active:scale-95 transition-transform flex-shrink-0"
-          aria-label="Enviar"
-        >
-          <Send className="w-5 h-5" />
-        </button>
-      </form>
-
-      {/* Modais */}
-      {showUnmatch && (
-        <UnmatchModal
-          partnerName={otherUser?.display_name}
-          busy={isUnmatching}
-          onCancel={() => setShowUnmatch(false)}
-          onConfirm={handleUnmatch}
-        />
-      )}
-
-      {confirmBlock && (
-        <Portal><div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-6 animate-fade-in">
-          <div className="glass-strong rounded-2xl p-6 max-w-sm w-full animate-fade-in-up">
-            <h3 className="text-lg font-bold mb-2">Bloquear {otherUser?.display_name}?</h3>
-            <p className="text-sm text-gray-400 mb-6 leading-relaxed">
-              O match é encerrado e vocês não vão mais se ver no app. A pessoa não é avisada do bloqueio. Você pode desbloquear depois em Perfil.
-            </p>
-            <div className="flex gap-3">
-              <button onClick={() => setConfirmBlock(false)} className="back-button-intercept btn-secondary flex-1 !py-3"><span>Cancelar</span></button>
-              <button onClick={handleBlock} className="flex-1 py-3 rounded-full bg-red-600 text-white font-semibold hover:bg-red-500 transition-colors">
-                Bloquear
-              </button>
-            </div>
-          </div>
-        </div></Portal>
-      )}
-
-      {showReport && otherUser && (
-        <ReportModal
-          userId={otherUser.user_id}
-          name={otherUser.display_name}
-          onClose={() => setShowReport(false)}
-          onDone={handleReported}
-        />
-      )}
-
-      {showProfile && otherUser && (
-        <ProfilePreviewModal profile={otherUser} onClose={() => setShowProfile(false)} />
-      )}
+      </div>
     </div>
   );
 }
@@ -826,7 +836,7 @@ function MenuItem({ icon: Icon, label, onClick, danger }) {
       role="menuitem"
       onClick={onClick}
       className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm transition-colors ${
-        danger ? 'text-red-400 hover:bg-red-500/10' : 'text-gray-200 hover:bg-white/5'
+        danger ? 'text-red-400 hover:bg-red-500/10' : 'text-gray-200 hover:bg-fg/5'
       }`}
     >
       <Icon className="w-4 h-4" />
