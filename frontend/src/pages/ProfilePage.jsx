@@ -112,6 +112,9 @@ export default function ProfilePage({ section = 'profile' }) {
 
   
   const [photoMenu, setPhotoMenu] = useState(null);
+  // Confirmação de exclusão (foto ou resposta), na janela do app
+  const [toDelete, setToDelete] = useState(null);
+  const [isRemovingItem, setIsRemovingItem] = useState(false);
   const photoInputRef = useRef(null);
   // Conteúdo das janelas continua visível enquanto elas fecham
   const menuPhoto = useLingering(photoMenu);
@@ -372,21 +375,20 @@ export default function ProfilePage({ section = 'profile' }) {
     }
   };
 
-  const handleDeletePhoto = async (photoId) => {
+  const confirmDelete = async () => {
+    if (!toDelete) return;
+    const { kind, id } = toDelete;
+    setIsRemovingItem(true);
     try {
-      await profileAPI.deletePhoto(photoId);
+      if (kind === 'photo') await profileAPI.deletePhoto(id);
+      else await profileAPI.deletePrompt(id);
       await loadProfile();
+      setToDelete(null);
+      toast.success(kind === 'photo' ? 'A foto foi excluída.' : 'A resposta foi excluída.');
     } catch (err) {
-      toast.error('Erro ao excluir a foto.');
-    }
-  };
-
-  const handleDeletePrompt = async (promptId) => {
-    try {
-      await profileAPI.deletePrompt(promptId);
-      await loadProfile();
-    } catch (err) {
-      toast.error('Erro ao excluir prompt.');
+      toast.error(apiErrorMessage(err, kind === 'photo' ? 'Não foi possível excluir a foto.' : 'Não foi possível excluir a resposta.'));
+    } finally {
+      setIsRemovingItem(false);
     }
   };
 
@@ -759,7 +761,7 @@ export default function ProfilePage({ section = 'profile' }) {
               >
                 <button
                   type="button"
-                  onClick={(e) => { e.stopPropagation(); if (window.confirm('Excluir esta resposta?')) handleDeletePrompt(prompt.id); }}
+                  onClick={(e) => { e.stopPropagation(); setToDelete({ kind: 'prompt', id: prompt.id, question: prompt.question }); }}
                   className="absolute top-2.5 right-2.5 p-1.5 rounded-full text-gray-500 hover:text-red-400 hover:bg-red-500/10"
                   title="Excluir" aria-label="Excluir resposta"
                 >
@@ -1042,9 +1044,43 @@ export default function ProfilePage({ section = 'profile' }) {
             <MenuItem icon={MessageSquareQuote} onClick={() => { setCaptionModalPhoto(menuPhoto); setCaptionText(menuPhoto.caption || ''); setPhotoMenu(null); }}>
               {menuPhoto.caption ? 'Editar legenda' : 'Adicionar legenda'}
             </MenuItem>
-            <MenuItem icon={Trash2} danger onClick={() => { const id = menuPhoto.id; setPhotoMenu(null); if (window.confirm('Excluir esta foto?')) handleDeletePhoto(id); }}>
+            <MenuItem icon={Trash2} danger onClick={() => { setToDelete({ kind: 'photo', id: menuPhoto.id, image: menuPhoto.image }); setPhotoMenu(null); }}>
               Excluir foto
             </MenuItem>
+          </div>
+        )}
+      </Sheet>
+
+      {/* Confirmar exclusão de foto ou resposta */}
+      <Sheet
+        open={!!toDelete}
+        onClose={() => { if (!isRemovingItem) setToDelete(null); }}
+        title={toDelete?.kind === 'prompt' ? 'Excluir esta resposta?' : 'Excluir esta foto?'}
+        maxWidth={420}
+        footer={(
+          <div className="flex gap-3">
+            <button type="button" onClick={() => setToDelete(null)} disabled={isRemovingItem} className="btn-secondary flex-1 !py-3">
+              <span>Cancelar</span>
+            </button>
+            <button
+              type="button"
+              onClick={confirmDelete}
+              disabled={isRemovingItem}
+              className="flex-1 min-h-[48px] py-3 rounded-full bg-act-500 text-white font-semibold hover:bg-act-600 transition-colors disabled:opacity-60 flex items-center justify-center"
+            >
+              {isRemovingItem ? <Loader2 className="w-5 h-5 animate-spin" aria-label="Excluindo" /> : 'Excluir'}
+            </button>
+          </div>
+        )}
+      >
+        {toDelete && (
+          <div className="flex items-center gap-3 pb-1">
+            {toDelete.image && <img src={toDelete.image} alt="" className="w-14 h-16 rounded-lg object-cover flex-shrink-0" />}
+            <p className="text-gray-300">
+              {toDelete.kind === 'photo'
+                ? 'Ela sai do seu perfil na hora. Não dá para desfazer.'
+                : <>A resposta para <span className="text-gray-100 font-semibold">“{toDelete.question}”</span> sai do seu perfil.</>}
+            </p>
           </div>
         )}
       </Sheet>

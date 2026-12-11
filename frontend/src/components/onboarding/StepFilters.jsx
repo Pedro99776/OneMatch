@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Loader2, LocateFixed, ChevronDown } from 'lucide-react';
-import { reverseGeocode, forwardGeocode } from '../../services/geocoding';
+import { reverseGeocode, forwardGeocode, toUF } from '../../services/geocoding';
 import { educationOptions, religionOptions, politicsOptions } from '../../data/choices';
 import { useToast } from '../../contexts/ToastContext';
 import RangeSlider from '../RangeSlider';
@@ -18,19 +18,20 @@ export default function StepFilters({ formData, setFormData }) {
   useEffect(() => {
     fetch('https://servicodados.ibge.gov.br/api/v1/localidades/estados?orderBy=nome')
       .then(res => res.json())
-      .then(data => setStates(data))
+      .then(data => setStates(Array.isArray(data) ? data : []))
       .catch(err => console.error("Erro ao buscar estados", err));
   }, []);
 
+  // Lista de cidades do estado (o IBGE só aceita a sigla; com outra coisa responde um erro)
   useEffect(() => {
-    if (!formData.state) return;
-    const selectedState = states.find(s => s.sigla === formData.state);
-    // Even if we don't find it immediately in the array (e.g., initial load), we should fetch cities if we can.
-    // The IBGE API actually accepts the UF sigla as well! Let's just use formData.state.
-    fetch(`https://servicodados.ibge.gov.br/api/v1/localidades/estados/${formData.state}/municipios?orderBy=nome`)
+    const uf = toUF(formData.state);
+    if (!uf) { setCities([]); return undefined; }
+    let alive = true;
+    fetch(`https://servicodados.ibge.gov.br/api/v1/localidades/estados/${uf}/municipios?orderBy=nome`)
       .then(res => res.json())
-      .then(data => setCities(data))
+      .then(data => { if (alive) setCities(Array.isArray(data) ? data : []); })
       .catch(err => console.error("Erro ao buscar cidades", err));
+    return () => { alive = false; };
   }, [formData.state]);
 
   const isMinAgeError = formData.min_age_preference && (formData.min_age_preference < 18 || formData.min_age_preference > 99);
@@ -73,6 +74,20 @@ export default function StepFilters({ formData, setFormData }) {
     setFormData({ ...formData, [name]: newList });
   };
 
+  /** Preenche estado e cidade a partir das coordenadas. Fora do Brasil, só guarda as coordenadas. */
+  const applyPosition = async (lat, lng) => {
+    const geo = await reverseGeocode(lat, lng);
+    const uf = toUF(geo?.state);
+    setFormData(prev => ({
+      ...prev,
+      latitude: lat,
+      longitude: lng,
+      ...(uf ? { state: uf, city: geo.city || '' } : {}),
+    }));
+    if (uf && geo.city) toast.success(`Localização: ${geo.city}, ${uf}`);
+    else toast.info('Não encontramos sua cidade. Escolha o estado e a cidade na lista.');
+  };
+
   const handleGetLocation = async () => {
     setIsLocating(true);
     try {
@@ -87,16 +102,7 @@ export default function StepFilters({ formData, setFormData }) {
           }
         }
         const pos = await Geolocation.getCurrentPosition({ timeout: 10000, enableHighAccuracy: true });
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-        const geoResult = await reverseGeocode(lat, lng);
-        setFormData(prev => ({
-          ...prev,
-          latitude: lat,
-          longitude: lng,
-          city: geoResult?.city || prev.city,
-          state: geoResult?.state || prev.state
-        }));
+        await applyPosition(pos.coords.latitude, pos.coords.longitude);
         setIsLocating(false);
       } else {
         if (!navigator.geolocation) {
@@ -105,17 +111,11 @@ export default function StepFilters({ formData, setFormData }) {
           return;
         }
         navigator.geolocation.getCurrentPosition(async (position) => {
-          const lat = position.coords.latitude;
-          const lng = position.coords.longitude;
-          const geoResult = await reverseGeocode(lat, lng);
-          setFormData(prev => ({
-            ...prev,
-            latitude: lat,
-            longitude: lng,
-            city: geoResult?.city || prev.city,
-            state: geoResult?.state || prev.state
-          }));
-          setIsLocating(false);
+          try {
+            await applyPosition(position.coords.latitude, position.coords.longitude);
+          } finally {
+            setIsLocating(false);
+          }
         }, (error) => {
           console.error(error);
           toast.error("Não foi possível obter sua localização. Verifique as permissões do navegador.");

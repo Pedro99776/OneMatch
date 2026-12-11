@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { profileAPI } from '../services/api';
@@ -11,6 +11,18 @@ import StepPrompts from '../components/onboarding/StepPrompts';
 import StepFilters from '../components/onboarding/StepFilters';
 import LivePreview, { ageFrom } from '../components/onboarding/LivePreview';
 import '../styles/profile.css';
+
+// Rascunho do passo a passo: se a página recarregar ou der erro, nada se perde.
+// Fotos ficam de fora (arquivos não cabem no armazenamento da sessão).
+const DRAFT_KEY = 'onematch-setup-draft';
+
+function readDraft(key) {
+  try {
+    return JSON.parse(sessionStorage.getItem(key) || 'null');
+  } catch {
+    return null;
+  }
+}
 
 // Uma pergunta por tela. `optional` mostra o "Pular".
 const SCREENS = [
@@ -25,12 +37,14 @@ const SCREENS = [
 ];
 
 export default function ProfileSetupPage() {
-  const [screenIndex, setScreenIndex] = useState(0);
+  const { user, updateProfile, loadProfile } = useAuth();
+  const draftKey = `${DRAFT_KEY}-${user?.id ?? ''}`;
+  const [draft] = useState(() => readDraft(draftKey));
+  const [screenIndex, setScreenIndex] = useState(() => Math.min(draft?.screenIndex || 0, SCREENS.length - 1));
   const [direction, setDirection] = useState(1);
   const [showPreview, setShowPreview] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
-  const { updateProfile } = useAuth();
   const navigate = useNavigate();
 
   const [formData, setFormData] = useState({
@@ -47,7 +61,6 @@ export default function ProfileSetupPage() {
     university: '',
     job_title: '',
     company: '',
-    photos: Array(6).fill(null), // Array of { file, preview, caption, is_primary }
     prompts: [], // Array of { question, answer }
     city: '',
     state: '',
@@ -61,7 +74,18 @@ export default function ProfileSetupPage() {
     filter_education: [],
     filter_religion: [],
     filter_politics: [],
+    ...(draft?.formData || {}),
+    photos: Array(6).fill(null), // Array of { file, preview, caption, is_primary }
   });
+
+  useEffect(() => {
+    try {
+      const { photos, ...rest } = formData;
+      sessionStorage.setItem(draftKey, JSON.stringify({ screenIndex, formData: rest }));
+    } catch {
+      // sem armazenamento: só não guarda o rascunho
+    }
+  }, [formData, screenIndex, draftKey]);
 
   const screen = SCREENS[screenIndex];
   const isLast = screenIndex === SCREENS.length - 1;
@@ -149,6 +173,10 @@ export default function ProfileSetupPage() {
         }
       }
 
+      // O perfil guardado no app foi salvo antes das fotos e respostas: busca de novo
+      // para o Perfil e o Explorar já abrirem com tudo
+      await loadProfile();
+      sessionStorage.removeItem(draftKey);
       navigate('/discover');
     } catch (err) {
       console.error(err);

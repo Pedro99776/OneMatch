@@ -164,23 +164,30 @@ export default function SwipeCard({
     setFeedback(0);
   };
 
-  /** Sai na velocidade do gesto (ou numa velocidade padrão, pelos botões). */
+  /**
+   * Sai na velocidade do gesto (ou numa velocidade padrão, pelos botões).
+   * 'right' curte, 'left' passa, 'up' é o destaque (sobe reto, sem girar).
+   */
   const flyOut = (direction, vx = 0, vy = 0) => {
     const el = cardRef.current;
     if (!el || flyingRef.current) return;
     flyingRef.current = true;
     dragRef.current = null;
 
-    const sign = direction === 'right' ? 1 : -1;
+    const up = direction === 'up';
+    const sign = direction === 'left' ? -1 : 1;
     const rect = el.getBoundingClientRect();
-    const distance = sign > 0 ? window.innerWidth - rect.left + 40 : rect.right + 40;
-    const speed = Math.max(Math.abs(vx), EXIT_SPEED);
+    let distance;
+    if (up) distance = rect.bottom + 40;
+    else distance = sign > 0 ? window.innerWidth - rect.left + 40 : rect.right + 40;
+    const speed = Math.max(Math.abs(up ? vy : vx), EXIT_SPEED);
     const ms = prefersReducedMotion() ? 0 : Math.round(clamp(distance / speed, EXIT_MIN_MS, EXIT_MAX_MS));
-    const x = posRef.current.x + sign * distance;
-    const y = posRef.current.y + vy * ms * 0.25;
+    const x = up ? posRef.current.x : posRef.current.x + sign * distance;
+    const y = up ? posRef.current.y - distance : posRef.current.y + vy * ms * 0.25;
+    const rotate = up ? 0 : x / 18;
 
     el.style.transition = `transform ${ms}ms ${EXIT_EASE}`;
-    el.style.transform = `translate3d(${x}px, ${y}px, 0) rotate(${x / 18}deg)`;
+    el.style.transform = `translate3d(${x}px, ${y}px, 0) rotate(${rotate}deg)`;
 
     setTransitions(`opacity 120ms ease-out, transform 120ms ease-out`);
     setFeedback(sign);

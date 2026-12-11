@@ -1,3 +1,4 @@
+import ErrorBoundary from './components/ErrorBoundary';
 import { BrowserRouter, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { useEffect } from 'react';
 import { App as CapacitorApp } from '@capacitor/app';
@@ -65,6 +66,7 @@ export default function App() {
         <BackButtonHandler />
         <AuthProvider>
           <ToastProvider>
+            <ErrorBoundary>
             <Routes>
             {/* Public Routes */}
             <Route path="/" element={<LandingPage />} />
@@ -117,6 +119,7 @@ export default function App() {
             {/* Fallback */}
             <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
+            </ErrorBoundary>
           </ToastProvider>
         </AuthProvider>
       </BrowserRouter>

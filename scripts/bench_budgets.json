@@ -1,0 +1,9 @@
+{
+  "_sobre": "Limite da mediana, em ms, de cada chamada no servidor real (EUA -> banco em São Paulo). Medido em dez/2026 com ~40% de folga. Ao mudar de região ou de plano, meça de novo e ajuste.",
+  "sem login (piso da rede)": 400,
+  "/api/auth/me/": 650,
+  "/api/auth/profile/me/": 1450,
+  "/api/chat/current/": 1450,
+  "/api/matching/current/": 1100,
+  "/api/discover/feed/": 850
+}

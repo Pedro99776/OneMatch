@@ -34,6 +34,9 @@ let cachedRelaxed = false;
 let cacheTimestamp = 0;
 const CACHE_TTL = 10 * 60 * 1000;
 let cacheEpoch = 0; // muda a cada logout: respostas antigas são descartadas
+// Só a busca mais recente do feed vale: uma resposta atrasada trocaria a pilha
+// embaixo do dedo da pessoa (o toque iria para outro perfil)
+let feedSeq = 0;
 
 // O Explorar estava pausado por um match (sobrevive à troca de tela):
 // quando o match acaba, a volta é avisada uma vez
@@ -199,15 +202,17 @@ export default function DiscoveryPage() {
     setIsLoading(true);
     setLoadError(false);
     const epoch = cacheEpoch;
+    const seq = ++feedSeq;
+    const current = () => epoch === cacheEpoch && seq === feedSeq;
     try {
       const { data } = await discoveryAPI.getFeed();
-      if (epoch !== cacheEpoch) return;
+      if (!current()) return;
       applyFeed(data, { append: false });
       cacheTimestamp = Date.now();
     } catch {
-      if (epoch === cacheEpoch) setLoadError(true);
+      if (current()) setLoadError(true);
     } finally {
-      if (epoch === cacheEpoch) setIsLoading(false);
+      if (current()) setIsLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [setIndex]);
@@ -350,11 +355,14 @@ export default function DiscoveryPage() {
     if (!target || matchLocked || limitReached || animatingRef.current) return;
     animatingRef.current = true;
     const likedProfile = target;
-    advance('right');
+    // Destaque sobe; like normal vai para a direita
+    advance(isSuperLike ? 'up' : 'right');
+    // A bolinha apaga no toque; se o servidor recusar, volta
+    const usedBefore = likesUsedToday(myId);
+    countLikes(usedBefore + 1);
 
     try {
       const { data } = await matchingAPI.giveLike(likedProfile.user_id, isSuperLike, comment);
-      countLikes(likesUsedToday(myId) + 1);
       if (data.is_match) {
         setMatchLocked(true);
         lastMatchRef.current = likedProfile;
@@ -363,6 +371,7 @@ export default function DiscoveryPage() {
       }
     } catch (err) {
       const code = err.response?.data?.code;
+      if (code !== 'daily_limit') countLikes(usedBefore); // o like não valeu
       if (code === 'has_active_match') {
         setMatchLocked(true);
         await loadProfile();
@@ -749,7 +758,7 @@ export default function DiscoveryPage() {
           </div>
           <FeedActions
             onPass={handlePass}
-            onLike={(isSuper) => { haptic.light(); handleLike(isSuper); }}
+            onLike={(isSuper) => { (isSuper ? haptic.medium : haptic.light)(); handleLike(isSuper); }}
             likesDisabled={limitReached}
             className="flex-shrink-0 pt-1"
           />

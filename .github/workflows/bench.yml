@@ -1,0 +1,31 @@
+name: Tempo da API (servidor real)
+
+# Roda só quando alguém pede (aba Actions > "Tempo da API" > Run workflow).
+# Precisa dos secrets BENCH_API_URL, BENCH_EMAIL e BENCH_PASSWORD, com uma
+# conta de teste (nunca a de um usuário real). Limites: scripts/bench_budgets.json.
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: Chamadas por rota
+        default: '6'
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Medir
+        env:
+          BENCH_API_URL: ${{ secrets.BENCH_API_URL }}
+          BENCH_EMAIL: ${{ secrets.BENCH_EMAIL }}
+          BENCH_PASSWORD: ${{ secrets.BENCH_PASSWORD }}
+        run: python scripts/bench_api.py --runs ${{ inputs.runs }} --out bench.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tempo-api
+          path: bench.json
