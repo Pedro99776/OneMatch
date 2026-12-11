@@ -1,5 +1,11 @@
 const token = (name) => `rgb(var(--${name}) / <alpha-value>)`;
 const GRAY_STEPS = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950];
+const scale = (name) => Object.fromEntries(GRAY_STEPS.map((k) => [k, token(`${name}-${k}`)]));
+
+// Framboesa: a cor de ação. Os nomes antigos (purple, pink, fuchsia) apontam
+// para a mesma escala, então telas que ainda usam essas classes já saem na
+// paleta nova sem precisar de edição uma a uma.
+const act = { ...scale('act'), DEFAULT: token('act-500') };
 
 /** @type {import('tailwindcss').Config} */
 export default {
@@ -10,8 +16,8 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        heading: ['Outfit', 'sans-serif'],
-        body: ['Inter', 'sans-serif'],
+        heading: ['Fraunces', 'Georgia', 'serif'],
+        body: ['Figtree', 'system-ui', 'sans-serif'],
       },
       // Cores com nome de função: os valores vêm de variáveis CSS (index.css)
       // e mudam com o tema. `gray` também: a escala se inverte no tema claro,
@@ -25,28 +31,50 @@ export default {
         },
         fg: token('fg'),
         line: token('line'),
-        gray: Object.fromEntries(GRAY_STEPS.map((k) => [k, token(`gray-${k}`)])),
-        'brand-purple': '#A855F7',
-        'brand-pink': '#EC4899',
+        gray: scale('gray'),
+        act,
+        purple: act,
+        pink: act,
+        fuchsia: act,
+        // Vinho para momentos (match, primeiro encontro) e blush para áreas suaves.
+        moment: token('moment'),
+        soft: token('soft'),
+      },
+      borderRadius: {
+        card: '26px',
+        sheet: '24px',
+        field: '14px',
       },
       boxShadow: {
         soft: 'var(--shadow-soft)',
       },
+      // Movimento só quando o estado muda. Curva curta sem passar do ponto.
       animation: {
-        'fade-in-up': 'fadeInUp 0.6s ease-out forwards',
+        // Muitas telas usam: ficou mais curta e com deslocamento menor
+        'fade-in-up': 'fadeInUp 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both',
         'fade-in': 'fadeIn 0.4s ease-out forwards',
         'slide-in-right': 'slideInRight 0.5s ease-out forwards',
-        'pulse-glow': 'pulse-glow 3s ease-in-out infinite',
-        'heartbeat': 'heartbeat 1.5s ease-in-out infinite',
-        'float': 'float 4s ease-in-out infinite',
-        'match-celebration': 'match-celebration 0.8s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards',
-        'card-swipe-right': 'card-swipe-right 0.4s ease-out forwards',
-        'card-swipe-left': 'card-swipe-left 0.4s ease-out forwards',
-        'card-enter': 'card-enter 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both',
+        // Sem brilho pulsando nem coisas flutuando: os nomes ficam para não
+        // quebrar quem ainda usa.
+        'pulse-glow': 'none',
+        'heartbeat': 'none',
+        'float': 'none',
+        // Janela de baixo subindo
+        'sheet-up': 'sheetUp 0.26s cubic-bezier(0.2, 0.8, 0.2, 1) both',
+        // Mensagem nova entrando no chat
+        'msg-in': 'msgIn 0.16s cubic-bezier(0.2, 0.8, 0.2, 1) both',
+        // Troca de conteúdo no mesmo lugar
+        'fade-swap': 'fadeIn 0.2s ease-out both',
+        // Traço sendo desenhado (path com pathLength="1" e stroke-dasharray: 1)
+        'draw': 'draw 1s cubic-bezier(0.65, 0, 0.35, 1) both',
+        // "Digitando…": três pontos em onda (cada ponto com animation-delay próprio)
+        'typing': 'typing 1.2s ease-in-out infinite',
+        // Bloco aparecendo de baixo
+        'rise': 'rise 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both',
       },
       keyframes: {
         fadeInUp: {
-          '0%': { opacity: '0', transform: 'translateY(20px)' },
+          '0%': { opacity: '0', transform: 'translateY(12px)' },
           '100%': { opacity: '1', transform: 'none' },
         },
         fadeIn: {
@@ -57,35 +85,27 @@ export default {
           '0%': { opacity: '0', transform: 'translateX(30px)' },
           '100%': { opacity: '1', transform: 'none' },
         },
-        'pulse-glow': {
-          '0%, 100%': { boxShadow: '0 0 20px rgba(139,92,246,0.3)' },
-          '50%': { boxShadow: '0 0 40px rgba(139,92,246,0.3), 0 0 80px rgba(139,92,246,0.15)' },
+        sheetUp: {
+          from: { transform: 'translateY(100%)' },
+          to: { transform: 'none' },
         },
-        heartbeat: {
-          '0%, 100%': { transform: 'scale(1)' },
-          '14%': { transform: 'scale(1.15)' },
-          '28%': { transform: 'scale(1)' },
-          '42%': { transform: 'scale(1.15)' },
-          '70%': { transform: 'scale(1)' },
+        msgIn: {
+          from: { opacity: '0', transform: 'translateY(8px)' },
+          to: { opacity: '1', transform: 'none' },
         },
-        float: {
-          '0%, 100%': { transform: 'translateY(0px)' },
-          '50%': { transform: 'translateY(-10px)' },
+        // A ponta redonda deixa um ponto à mostra com o traço ainda vazio
+        draw: {
+          from: { strokeDashoffset: '1', opacity: '0' },
+          '2%': { opacity: '1' },
+          to: { strokeDashoffset: '0', opacity: '1' },
         },
-        'match-celebration': {
-          '0%': { transform: 'scale(0)', opacity: '0' },
-          '50%': { transform: 'scale(1.2)' },
-          '100%': { transform: 'none', opacity: '1' },
+        typing: {
+          '0%, 60%, 100%': { transform: 'translateY(0)' },
+          '30%': { transform: 'translateY(-3px)' },
         },
-        'card-swipe-right': {
-          to: { transform: 'translateX(150%) rotate(20deg)', opacity: '0' },
-        },
-        'card-swipe-left': {
-          to: { transform: 'translateX(-150%) rotate(-20deg)', opacity: '0' },
-        },
-        'card-enter': {
-          from: { transform: 'scale(0.95) translateY(8px)', opacity: '0.6' },
-          to: { transform: 'none', opacity: '1' },
+        rise: {
+          from: { opacity: '0', transform: 'translateY(10px)' },
+          to: { opacity: '1', transform: 'none' },
         },
       },
     },

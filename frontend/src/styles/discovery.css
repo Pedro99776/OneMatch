@@ -1,0 +1,65 @@
+/* Explorar: coração do toque duplo e cena do match */
+
+/* Coração que aparece onde a pessoa tocou duas vezes numa resposta */
+.heart-pop {
+  position: absolute;
+  width: 56px;
+  height: 56px;
+  margin: -28px 0 0 -28px;
+  color: rgb(var(--act-500));
+  pointer-events: none;
+  animation: discovery-heart-pop 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes discovery-heart-pop {
+  0% { transform: scale(0.5); opacity: 0; }
+  60% { transform: scale(1.1); opacity: 1; }
+  100% { transform: none; opacity: 1; }
+}
+
+/* Cena do match: as fotos chegam dos lados e se encostam (0 a 0,5 s) */
+.match-photo-left {
+  animation: match-in-left 500ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.match-photo-right {
+  animation: match-in-right 500ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes match-in-left {
+  from { transform: translateX(-96px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+
+@keyframes match-in-right {
+  from { transform: translateX(96px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+
+/* O traço do coração se desenha em volta das fotos (0,35 a 1,4 s) */
+.match-heart {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: match-draw 1.05s cubic-bezier(0.65, 0, 0.35, 1) 0.35s both;
+}
+
+@keyframes match-draw {
+  /* A ponta redonda deixa um ponto à mostra com o traço ainda vazio */
+  from { stroke-dashoffset: 1; opacity: 0; }
+  2% { opacity: 1; }
+  to { stroke-dashoffset: 0; }
+}
+
+/* Movimento reduzido: tudo no lugar final, na hora */
+@media (prefers-reduced-motion: reduce) {
+  .heart-pop,
+  .match-photo-left,
+  .match-photo-right {
+    animation: none;
+  }
+
+  .match-heart {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+}

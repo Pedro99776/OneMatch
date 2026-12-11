@@ -4,7 +4,8 @@
 
 /* ========================================
    OneMatch — Design System
-   Dark Mode Premium + Purple/Red Neon
+   Framboesa (ação) e vinho (momentos), cores sólidas.
+   Fraunces para o que é da pessoa, Figtree para a interface.
    ======================================== */
 
 :root {
@@ -19,60 +20,86 @@
    Tokens de cor (canais RGB, usados pelo Tailwind com opacidade)
    - canvas: fundo da página
    - surface / surface-2 / surface-sunken: cartões, elevado, campos
-   - fg: texto principal
-   - gray-*: escala que se inverte no tema claro
+   - fg: texto principal; line: cor das linhas finas (neutra, usada com opacidade)
+   - gray-*: escala neutra quente que se inverte no tema claro
+   - act-*: framboesa, a cor de ação (curtir, botão principal, minhas mensagens).
+     300 e 400 servem para texto de destaque e mudam com o tema para manter
+     o contraste: mais claros no escuro, mais escuros no claro.
+   - moment: vinho, a cor dos momentos (abertura, deu match, ícone do app)
+   - soft: fundo suave de destaque (citações, item ativo, avisos gentis)
    .theme-dark força o tema escuro numa área (ex.: card com foto)
    ======================================== */
 :root,
 .theme-dark {
   color-scheme: dark;
-  --canvas: 11 10 16;
-  --surface: 21 20 28;
-  --surface-2: 30 28 46;
-  --surface-sunken: 16 15 23;
-  --fg: 240 240 245;
-  --line: 139 92 246;
+  --canvas: 20 16 20;
+  --surface: 30 24 29;
+  --surface-2: 38 31 37;
+  --surface-sunken: 24 19 23;
+  --fg: 244 238 240;
+  --line: 244 238 240;
 
-  --gray-50: 249 250 251;
-  --gray-100: 243 244 246;
-  --gray-200: 229 231 235;
-  --gray-300: 209 213 219;
-  --gray-400: 156 163 175;
-  --gray-500: 107 114 128;
-  --gray-600: 75 85 99;
-  --gray-700: 55 65 81;
-  --gray-800: 31 41 55;
-  --gray-900: 17 24 39;
-  --gray-950: 3 7 18;
+  --gray-50: 250 248 249;
+  --gray-100: 244 238 240;
+  --gray-200: 228 220 224;
+  --gray-300: 205 196 201;
+  --gray-400: 171 160 166;
+  --gray-500: 134 123 129;
+  --gray-600: 110 100 106;
+  --gray-700: 80 71 77;
+  --gray-800: 52 45 50;
+  --gray-900: 32 27 31;
+  --gray-950: 20 16 20;
 
-  --line-alpha: 0.15;
-  --line-alpha-strong: 0.35;
-  --shadow-soft: 0 10px 40px rgba(0, 0, 0, 0.5);
+  --act-50: 253 240 242;
+  --act-100: 251 228 232;
+  --act-200: 247 198 207;
+  --act-300: 255 143 166;
+  --act-400: 255 117 144;
+  --act-500: 217 45 82;
+  --act-600: 200 36 71;
+  --act-700: 168 29 60;
+  --act-800: 125 22 48;
+  --act-900: 90 21 48;
+  --act-950: 61 14 33;
+
+  --moment: 90 21 48;
+  --soft: 58 27 39;
+
+  --line-alpha: 0.1;
+  --line-alpha-strong: 0.22;
+  --shadow-soft: 0 12px 32px -12px rgba(0, 0, 0, 0.6);
 }
 
 :root[data-theme='light'] {
   color-scheme: light;
-  --canvas: 246 246 250;
+  --canvas: 247 243 241;
   --surface: 255 255 255;
-  --surface-2: 240 239 247;
-  --surface-sunken: 243 243 248;
-  --fg: 17 24 39;
+  --surface-2: 243 238 237;
+  --surface-sunken: 241 236 235;
+  --fg: 27 22 25;
+  --line: 27 22 25;
 
-  --gray-50: 3 7 18;
-  --gray-100: 17 24 39;
-  --gray-200: 31 41 55;
-  --gray-300: 55 65 81;
-  --gray-400: 75 85 99;
-  --gray-500: 107 114 128;
-  --gray-600: 156 163 175;
-  --gray-700: 209 213 219;
-  --gray-800: 229 231 235;
-  --gray-900: 243 244 246;
-  --gray-950: 249 250 251;
+  --gray-50: 20 16 20;
+  --gray-100: 32 27 31;
+  --gray-200: 52 45 50;
+  --gray-300: 80 71 77;
+  --gray-400: 110 100 106;
+  --gray-500: 134 123 129;
+  --gray-600: 171 160 166;
+  --gray-700: 205 196 201;
+  --gray-800: 228 220 224;
+  --gray-900: 244 238 240;
+  --gray-950: 250 248 249;
 
-  --line-alpha: 0.22;
-  --line-alpha-strong: 0.45;
-  --shadow-soft: 0 10px 30px rgba(17, 24, 39, 0.12);
+  --act-300: 196 38 74;
+  --act-400: 196 38 74;
+
+  --soft: 251 228 232;
+
+  --line-alpha: 0.1;
+  --line-alpha-strong: 0.22;
+  --shadow-soft: 0 12px 28px -14px rgba(27, 22, 25, 0.2);
 }
 
 /* Nomes antigos, usados pelas classes de componente abaixo. Ficam junto com
@@ -86,11 +113,12 @@
   --color-bg-glass: rgb(var(--surface) / 0.7);
   --color-bg-input: rgb(var(--surface-sunken));
 
-  --color-purple-400: #a78bfa;
-  --color-purple-500: #8b5cf6;
-  --color-purple-600: #7c3aed;
-  --color-purple-700: #6d28d9;
-  --color-purple-glow: rgba(139, 92, 246, 0.3);
+  /* "purple" é nome antigo: aponta para a framboesa */
+  --color-purple-400: rgb(var(--act-400));
+  --color-purple-500: rgb(var(--act-500));
+  --color-purple-600: rgb(var(--act-500));
+  --color-purple-700: rgb(var(--act-700));
+  --color-purple-glow: transparent;
 
   --color-red-400: #f87171;
   --color-red-500: #ef4444;
@@ -98,7 +126,7 @@
   --color-red-700: #b91c1c;
   --color-red-glow: rgba(239, 68, 68, 0.3);
 
-  --color-accent: #c084fc;
+  --color-accent: rgb(var(--act-400));
   --color-accent-red: #f87171;
 
   --color-text-primary: rgb(var(--fg));
@@ -166,17 +194,24 @@ html {
 }
 
 body {
-  font-family: 'Inter', sans-serif;
+  font-family: 'Figtree', system-ui, sans-serif;
   background: var(--color-bg-primary);
   color: var(--color-text-primary);
   min-height: 100dvh;
   overflow-x: hidden;
 }
 
+/* Títulos de interface em Figtree. A serifa (Fraunces) entra com a classe
+   font-heading: nomes, respostas do perfil e títulos de momento. */
 h1, h2, h3, h4, h5, h6 {
-  font-family: 'Outfit', sans-serif;
+  font-family: 'Figtree', system-ui, sans-serif;
   font-weight: 700;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.01em;
+}
+
+.font-heading {
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
 a {
@@ -186,11 +221,16 @@ a {
 
 button {
   cursor: pointer;
-  font-family: 'Inter', sans-serif;
+  font-family: 'Figtree', system-ui, sans-serif;
 }
 
 input, textarea, select {
-  font-family: 'Inter', sans-serif;
+  font-family: 'Figtree', system-ui, sans-serif;
+}
+
+/* Relógios, distâncias e contadores não "tremem" quando o número muda */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Scrollbar */
@@ -201,47 +241,39 @@ input, textarea, select {
   background: var(--color-bg-primary);
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--color-purple-700);
+  background: rgb(var(--gray-700));
   border-radius: 3px;
 }
 
 /* ========================================
    Utility Classes
+   As classes abaixo mantêm os nomes antigos para as telas continuarem
+   funcionando, mas já desenham o visual novo: superfícies sólidas, sem
+   desfoque, sem brilho e sem gradiente. Em código novo, prefira as cores
+   do Tailwind (bg-act-500, bg-surface, text-act-400...).
    ======================================== */
 
 .glass {
-  background: var(--color-bg-glass);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background: rgb(var(--surface));
   border: 1px solid var(--color-border);
 }
 
 .glass-strong {
-  background: rgb(var(--surface-2) / 0.94);
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
+  background: rgb(var(--surface-2));
   border: 1px solid var(--color-border);
 }
 
-.glow-purple {
-  box-shadow: 0 0 20px var(--color-purple-glow),
-              0 0 60px rgba(139, 92, 246, 0.1);
-}
-
+.glow-purple,
 .glow-red {
-  box-shadow: 0 0 20px var(--color-red-glow),
-              0 0 60px rgba(239, 68, 68, 0.1);
+  box-shadow: none;
 }
 
 .gradient-text {
-  background: linear-gradient(135deg, var(--color-purple-400), var(--color-red-400));
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
+  color: rgb(var(--act-400));
 }
 
 .gradient-bg {
-  background: linear-gradient(135deg, var(--color-purple-600), var(--color-red-600));
+  background: rgb(var(--act-500));
 }
 
 /* ========================================
@@ -278,13 +310,36 @@ input, textarea, select {
   align-items: center;
   gap: 0.75rem;
   box-shadow: var(--shadow-soft);
-  animation: toastSlideDown 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
-  will-change: transform, opacity;
+  animation: toastIn 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
-@keyframes toastSlideDown {
-  0% { opacity: 0; transform: translateY(-100%) scale(0.9); }
-  100% { opacity: 1; transform: translateY(0) scale(1); }
+/* Saindo: só some (a classe entra um pouco antes de remover o aviso) */
+.toast.toast-leaving {
+  animation: toastOut 0.18s ease-in both;
+}
+
+@keyframes toastIn {
+  from { opacity: 0; transform: translateY(-12px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes toastOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+/* Cadeado da navegação: a alça sobe e gira em torno da perna direita */
+.nav-lock-shackle {
+  transform-box: view-box;
+  transform-origin: 17px 11px;
+}
+.nav-lock-shackle-open {
+  animation: lockShackleOpen 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+}
+@keyframes lockShackleOpen {
+  0% { transform: none; }
+  45% { transform: translateY(-3px); }
+  100% { transform: translateY(-3px) rotate(30deg); }
 }
 
 /* Skeleton & Shimmer */
@@ -321,10 +376,10 @@ input[type=range].custom-range::-webkit-slider-thumb {
   height: 20px;
   width: 20px;
   border-radius: 50%;
-  background: var(--color-purple-500);
+  background: rgb(var(--act-500));
   cursor: pointer;
   margin-top: -8px;
-  box-shadow: 0 0 10px rgba(139, 92, 246, 0.5);
+  box-shadow: none;
   transition: transform 0.2s;
 }
 input[type=range].custom-range::-webkit-slider-thumb:hover {
@@ -334,8 +389,37 @@ input[type=range].custom-range::-webkit-slider-runnable-track {
   width: 100%;
   height: 4px;
   cursor: pointer;
-  background: var(--color-border);
+  /* parte preenchida até o valor (--range-fill vem do RangeSlider) */
+  background: linear-gradient(
+    to right,
+    rgb(var(--act-500)) var(--range-fill, 0%),
+    rgb(var(--line) / 0.15) var(--range-fill, 0%)
+  );
   border-radius: 2px;
+}
+input[type=range].custom-range::-moz-range-track {
+  height: 4px;
+  background: rgb(var(--line) / 0.15);
+  border-radius: 2px;
+}
+input[type=range].custom-range::-moz-range-progress {
+  height: 4px;
+  background: rgb(var(--act-500));
+  border-radius: 2px;
+}
+input[type=range].custom-range::-moz-range-thumb {
+  height: 20px;
+  width: 20px;
+  border: none;
+  border-radius: 50%;
+  background: rgb(var(--act-500));
+  cursor: pointer;
+}
+input[type=range].custom-range:focus-visible {
+  outline: none;
+}
+input[type=range].custom-range:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 4px rgb(var(--act-500) / 0.3);
 }
 
 /* Floating Label Input Wrapper */
@@ -368,39 +452,25 @@ input[type=range].custom-range::-webkit-slider-runnable-track {
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
+  min-height: 48px;
   padding: 0.75rem 2rem;
   border-radius: 9999px;
   font-weight: 600;
   font-size: 0.95rem;
   border: none;
   color: white;
-  background: linear-gradient(135deg, var(--color-purple-600), var(--color-red-600));
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  background: rgb(var(--act-500));
+  transition: background-color 0.2s cubic-bezier(0.4, 0, 0.2, 1), transform 0.15s cubic-bezier(0.4, 0, 0.2, 1);
   position: relative;
   overflow: hidden;
 }
 
-.btn-primary::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(135deg, var(--color-purple-500), var(--color-red-500));
-  opacity: 0;
-  transition: opacity 0.3s;
-}
-
-.btn-primary:hover::before {
-  opacity: 1;
-}
-
 .btn-primary:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 30px rgba(139, 92, 246, 0.3),
-              0 4px 15px rgba(239, 68, 68, 0.2);
+  background: rgb(var(--act-600));
 }
 
 .btn-primary:active {
-  transform: translateY(0);
+  transform: scale(0.98);
 }
 
 .btn-primary span {
@@ -413,6 +483,7 @@ input[type=range].custom-range::-webkit-slider-runnable-track {
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
+  min-height: 48px;
   padding: 0.75rem 2rem;
   border-radius: 9999px;
   font-weight: 600;
@@ -420,13 +491,38 @@ input[type=range].custom-range::-webkit-slider-runnable-track {
   border: 1px solid var(--color-border-hover);
   color: var(--color-text-primary);
   background: transparent;
-  transition: all 0.3s;
+  transition: background-color 0.2s, border-color 0.2s, transform 0.15s;
+}
+
+.btn-secondary:active {
+  transform: scale(0.98);
 }
 
 .btn-secondary:hover {
   background: var(--color-bg-card);
-  border-color: var(--color-purple-500);
-  transform: translateY(-2px);
+  border-color: rgb(var(--line) / var(--line-alpha-strong));
+}
+
+/* Anel de foco só para teclado (no toque não aparece) */
+.btn-primary:focus-visible,
+.btn-secondary:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgb(var(--act-500) / 0.4);
+}
+
+.btn-primary:disabled,
+.btn-secondary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
+}
+
+/* No computador os botões podem ser um pouco mais baixos */
+@media (min-width: 1024px) {
+  .btn-primary,
+  .btn-secondary {
+    min-height: 44px;
+  }
 }
 
 /* Input */
@@ -435,10 +531,10 @@ input[type=range].custom-range::-webkit-slider-runnable-track {
   padding: 0.85rem 1.15rem;
   background: var(--color-bg-input);
   border: 1px solid var(--color-border);
-  border-radius: 0.75rem;
+  border-radius: 14px; /* rounded-field */
   color: var(--color-text-primary);
   font-size: 0.95rem;
-  transition: all 0.3s;
+  transition: border-color 0.2s, box-shadow 0.2s;
   outline: none;
 }
 
@@ -447,8 +543,8 @@ input[type=range].custom-range::-webkit-slider-runnable-track {
 }
 
 .input-field:focus {
-  border-color: var(--color-purple-500);
-  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.15);
+  border-color: rgb(var(--act-500));
+  box-shadow: 0 0 0 3px rgb(var(--act-500) / 0.15);
 }
 
 /* Card */
@@ -480,5 +576,28 @@ input[type=range].custom-range::-webkit-slider-runnable-track {
   .btn-primary:hover,
   .btn-secondary:hover {
     transform: none;
+  }
+}
+
+/* Movimento reduzido: tudo aparece na hora, sem deslizar nem piscar */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .skeleton::after {
+    animation: none !important;
+  }
+
+  ::view-transition-new(root),
+  ::view-transition-old(root) {
+    animation: none !important;
   }
 }

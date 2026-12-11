@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Bell, EyeOff, Loader2, LogOut, Shield, User, UserX, X } from 'lucide-react';
+import { Bell, ChevronRight, EyeOff, LogOut, User, UserX } from 'lucide-react';
 import { authAPI, safetyAPI, apiErrorMessage } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
-import Portal from '../Portal';
 import SectionCard from '../ui/SectionCard';
+import Sheet from '../ui/Sheet';
+import { Skeleton } from '../ui/Skeleton';
 
 function Toggle({ checked, onChange, disabled, label }) {
   return (
@@ -15,7 +16,7 @@ function Toggle({ checked, onChange, disabled, label }) {
       aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`relative w-12 h-7 rounded-full transition-colors flex-shrink-0 disabled:opacity-50 ${checked ? 'bg-purple-600' : 'bg-gray-600/60'}`}
+      className={`relative w-12 h-7 rounded-full transition-colors flex-shrink-0 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-act-500/40 ${checked ? 'bg-act-500' : 'bg-fg/20'}`}
     >
       <span className={`absolute top-1 left-1 w-5 h-5 rounded-full bg-white shadow transition-transform ${checked ? 'translate-x-5' : ''}`} />
     </button>
@@ -24,26 +25,26 @@ function Toggle({ checked, onChange, disabled, label }) {
 
 function Row({ icon: Icon, title, description, children }) {
   return (
-    <div className="flex items-center gap-3">
-      <div className="w-10 h-10 rounded-full bg-purple-500/10 flex items-center justify-center flex-shrink-0">
-        <Icon className="w-5 h-5 text-purple-400" />
-      </div>
-      <div className="flex-1 min-w-0">
-        <p className="text-sm font-medium text-gray-200">{title}</p>
-        {description && <p className="text-xs text-gray-500">{description}</p>}
-      </div>
+    <span className="flex items-center gap-3">
+      <Icon className="w-5 h-5 text-gray-400 flex-shrink-0" aria-hidden="true" />
+      <span className="flex-1 min-w-0">
+        <span className="block text-sm font-medium text-gray-100">{title}</span>
+        {description && <span className="block text-sm text-gray-400">{description}</span>}
+      </span>
       {children}
-    </div>
+    </span>
   );
 }
 
-function BlockedUsersModal({ onClose }) {
+function BlockedUsersSheet({ open, onClose }) {
   const toast = useToast();
   const [blocks, setBlocks] = useState(null);
 
   useEffect(() => {
+    if (!open) return;
+    setBlocks(null);
     safetyAPI.listBlocks().then(({ data }) => setBlocks(data)).catch(() => setBlocks([]));
-  }, []);
+  }, [open]);
 
   const unblock = async (b) => {
     try {
@@ -56,28 +57,29 @@ function BlockedUsersModal({ onClose }) {
   };
 
   return (
-    <Portal><div className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-4 animate-fade-in" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="glass-strong rounded-2xl p-6 max-w-sm w-full max-h-[80dvh] flex flex-col animate-fade-in-up">
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-bold">Perfis bloqueados</h3>
-          <button onClick={onClose} className="back-button-intercept text-gray-500 hover:text-gray-100" aria-label="Fechar"><X className="w-5 h-5" /></button>
-        </div>
-        <div className="overflow-y-auto -mx-2 px-2">
-          {blocks === null && <div className="flex justify-center py-8"><Loader2 className="w-6 h-6 animate-spin text-purple-400" /></div>}
-          {blocks?.length === 0 && <p className="text-sm text-gray-500 text-center py-8">Você não bloqueou ninguém.</p>}
-          {blocks?.map((b) => (
-            <div key={b.user_id} className="flex items-center gap-3 py-3 border-b border-[rgba(139,92,246,0.1)] last:border-0">
-              <div className="w-10 h-10 rounded-full overflow-hidden bg-surface-2 flex items-center justify-center flex-shrink-0">
-                {b.photo ? <img src={b.photo} alt="" className="w-full h-full object-cover" /> : <User className="w-5 h-5 text-gray-500" />}
-              </div>
-              <p className="flex-1 text-sm text-gray-200 truncate">{b.display_name}</p>
-              <button onClick={() => unblock(b)} className="text-xs font-semibold text-purple-400 hover:text-purple-300 px-2 py-1">Desbloquear</button>
+    <Sheet open={open} onClose={onClose} title="Perfis bloqueados" maxWidth={440}>
+      {blocks === null && (
+        <div className="space-y-1" aria-hidden="true">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="flex items-center gap-3 py-3">
+              <Skeleton className="w-10 h-10 !rounded-full" />
+              <Skeleton className="h-4 flex-1 max-w-[160px]" />
             </div>
           ))}
         </div>
-        <p className="text-[11px] text-gray-500 mt-3">Ao desbloquear, a pessoa pode voltar a aparecer no seu feed.</p>
-      </div>
-    </div></Portal>
+      )}
+      {blocks?.length === 0 && <p className="text-sm text-gray-400 text-center py-8">Você não bloqueou ninguém.</p>}
+      {blocks?.map((b) => (
+        <div key={b.user_id} className="flex items-center gap-3 py-3 border-b border-line/10 last:border-0">
+          <div className="w-10 h-10 rounded-full overflow-hidden bg-surface-2 flex items-center justify-center flex-shrink-0">
+            {b.photo ? <img src={b.photo} alt="" className="w-full h-full object-cover" /> : <User className="w-5 h-5 text-gray-500" />}
+          </div>
+          <p className="flex-1 font-heading text-base text-gray-100 truncate">{b.display_name}</p>
+          <button type="button" onClick={() => unblock(b)} className="text-sm font-semibold text-act-400 hover:text-act-300 px-2 py-1">Desbloquear</button>
+        </div>
+      ))}
+      <p className="text-xs text-gray-400 mt-3 pb-2">Ao desbloquear, a pessoa pode voltar a aparecer no seu feed.</p>
+    </Sheet>
   );
 }
 
@@ -109,21 +111,23 @@ export default function PrivacyCard() {
     window.location.href = '/login';
   };
 
+  const linkRow = 'w-full flex items-center gap-3 -mx-2 px-2 py-2 rounded-field text-left hover:bg-fg/5 transition-colors';
+
   return (
-    <SectionCard icon={Shield} title="Privacidade" subtitle="Visibilidade, notificações e bloqueios" bodyClassName="space-y-5">
+    <SectionCard title="Privacidade" subtitle="Visibilidade, notificações e bloqueios" bodyClassName="space-y-5">
 
       <Row
         icon={EyeOff}
         title="Pausar meu perfil"
         description={profile?.is_paused
-          ? 'Você está invisível no feed. Seu match atual, se houver, continua.'
-          : 'Some do feed sem apagar a conta.'}
+          ? 'Você está fora do Explorar. Seu match atual, se houver, continua.'
+          : 'Some do Explorar sem apagar a conta.'}
       >
         <Toggle
           label="Pausar meu perfil"
           checked={!!profile?.is_paused}
           disabled={saving === 'is_paused'}
-          onChange={(v) => setField('is_paused', v, v ? 'Perfil pausado. Ninguém novo vai te ver.' : 'Você voltou a aparecer no feed.')}
+          onChange={(v) => setField('is_paused', v, v ? 'Perfil pausado. Ninguém novo vai te ver.' : 'Você voltou a aparecer no Explorar.')}
         />
       </Row>
 
@@ -136,28 +140,34 @@ export default function PrivacyCard() {
         />
       </Row>
 
-      <button onClick={() => setShowBlocks(true)} className="w-full text-left">
-        <Row icon={UserX} title="Perfis bloqueados" description="Ver e desbloquear" />
-      </button>
+      <div className="space-y-1">
+        <button type="button" onClick={() => setShowBlocks(true)} className={linkRow}>
+          <span className="flex-1 min-w-0"><Row icon={UserX} title="Perfis bloqueados" description="Ver e desbloquear" /></span>
+          <ChevronRight className="w-4 h-4 text-gray-500 flex-shrink-0" />
+        </button>
 
-      <button onClick={() => setConfirmLogoutAll(true)} className="w-full text-left">
-        <Row icon={LogOut} title="Sair de todos os aparelhos" description="Encerra a sessão em todos os celulares e navegadores." />
-      </button>
+        <button type="button" onClick={() => setConfirmLogoutAll(true)} className={linkRow}>
+          <span className="flex-1 min-w-0"><Row icon={LogOut} title="Sair de todos os aparelhos" description="Encerra a sessão em todos os celulares e navegadores." /></span>
+          <ChevronRight className="w-4 h-4 text-gray-500 flex-shrink-0" />
+        </button>
+      </div>
 
-      {showBlocks && <BlockedUsersModal onClose={() => setShowBlocks(false)} />}
+      <BlockedUsersSheet open={showBlocks} onClose={() => setShowBlocks(false)} />
 
-      {confirmLogoutAll && (
-        <Portal><div className="fixed inset-0 z-[100] bg-black/70 flex items-center justify-center p-6 animate-fade-in">
-          <div className="glass-strong rounded-2xl p-6 max-w-sm w-full animate-fade-in-up">
-            <h3 className="text-lg font-bold mb-2">Sair de todos os aparelhos?</h3>
-            <p className="text-sm text-gray-400 mb-6">Você vai precisar entrar de novo em todos eles, inclusive neste.</p>
-            <div className="flex gap-3">
-              <button onClick={() => setConfirmLogoutAll(false)} className="back-button-intercept btn-secondary flex-1 !py-3"><span>Cancelar</span></button>
-              <button onClick={logoutAll} className="flex-1 py-3 rounded-full bg-red-600 text-white font-semibold hover:bg-red-500">Sair de todos</button>
-            </div>
+      <Sheet
+        open={confirmLogoutAll}
+        onClose={() => setConfirmLogoutAll(false)}
+        title="Sair de todos os aparelhos?"
+        maxWidth={420}
+        footer={(
+          <div className="flex gap-3">
+            <button type="button" onClick={() => setConfirmLogoutAll(false)} className="btn-secondary flex-1"><span>Cancelar</span></button>
+            <button type="button" onClick={logoutAll} className="flex-1 min-h-[48px] rounded-full bg-red-600 text-white font-semibold hover:bg-red-500 transition-colors">Sair de todos</button>
           </div>
-        </div></Portal>
-      )}
+        )}
+      >
+        <p className="text-sm text-gray-400 pb-2">Você vai precisar entrar de novo em todos eles, inclusive neste.</p>
+      </Sheet>
     </SectionCard>
   );
 }

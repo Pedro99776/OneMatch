@@ -3,30 +3,103 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" href="/favicon.ico" sizes="any" />
-    <link rel="icon" type="image/png" href="/favicon-64.png" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <meta name="description" content="OneMatch - O app de relacionamento onde cada conexão importa. Apenas um match por vez." />
-    <meta name="theme-color" content="#0b0a10" />
+    <meta name="description" content="OneMatch · Uma pessoa de cada vez. Um match por vez." />
+    <meta name="theme-color" content="#141014" />
     <script>
-      // Aplica o tema salvo antes da primeira pintura (evita piscar escuro no tema claro)
+      // Aplica o tema salvo antes da primeira pintura (evita piscar escuro no tema claro).
+      // 'system' ou nada salvo: segue o tema do aparelho.
       (function () {
+        var d = document.documentElement;
         try {
-          var t = localStorage.getItem('onematch-theme-v2') === 'light' ? 'light' : 'dark';
-          var bg = t === 'light' ? '#f6f6fa' : '#0b0a10';
-          document.documentElement.setAttribute('data-theme', t);
-          document.documentElement.style.backgroundColor = bg;
+          var saved = localStorage.getItem('onematch-theme-v2');
+          var t = saved === 'light' || saved === 'dark'
+            ? saved
+            : (window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+          var bg = t === 'light' ? '#f7f3f1' : '#141014';
+          d.setAttribute('data-theme', t);
+          d.style.backgroundColor = bg;
           document.querySelector('meta[name="theme-color"]').setAttribute('content', bg);
         } catch (e) { /* sem localStorage: fica no escuro */ }
+
+        // Splash web só na primeira carga da sessão; no app nativo o splash do Android já cobre
+        try {
+          var C = window.Capacitor;
+          var native = !!(C && typeof C.isNativePlatform === 'function' && C.isNativePlatform()) || !!window.androidBridge;
+          if (native || sessionStorage.getItem('onematch-boot')) d.setAttribute('data-boot', 'skip');
+          else sessionStorage.setItem('onematch-boot', '1');
+        } catch (e) { /* sem sessionStorage: mostra o splash */ }
       })();
     </script>
+    <style>
+      /* Splash da primeira carga: vinho com o coração se desenhando */
+      #boot-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 2147483647;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #5a1530;
+        transition: opacity 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+      }
+      #boot-splash svg { width: 88px; height: 88px; }
+      #boot-splash path {
+        stroke-dasharray: 1;
+        stroke-dashoffset: 1;
+        animation: boot-draw 1s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+      }
+      #boot-splash.is-out { opacity: 0; pointer-events: none; }
+      html[data-boot="skip"] #boot-splash { display: none; }
+      @keyframes boot-draw { to { stroke-dashoffset: 0; } }
+      @media (prefers-reduced-motion: reduce) {
+        #boot-splash, #boot-splash path { animation: none; transition: none; stroke-dashoffset: 0; }
+      }
+    </style>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <title>OneMatch — Cada conexão importa</title>
+    <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&family=Fraunces:ital,opsz,wght@0,9..144,400..800;1,9..144,400..600&display=swap" rel="stylesheet">
+    <title>OneMatch · Uma pessoa de cada vez.</title>
   </head>
   <body style="overscroll-behavior: none;">
+    <div id="boot-splash" aria-hidden="true">
+      <svg viewBox="0 0 100 100" fill="none" stroke="#f7c6cf" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+        <path pathLength="1" d="M57.5 91C55 89.3 52.5 87.6 50 86C22 66 8 50 10 33C12 18 26 10 38 12C46 13 50 20 50 27C50 20 54 13 62 12C74 10 88 18 90 33C92 50 78 66 50 86C47.5 87.6 45 89.3 42.5 91" />
+      </svg>
+    </div>
     <div id="root"></div>
+    <script>
+      // Some com o splash quando o React pinta algo no #root (e o desenho terminou)
+      (function () {
+        var el = document.getElementById('boot-splash');
+        var root = document.getElementById('root');
+        if (!el || !root) return;
+        if (document.documentElement.getAttribute('data-boot') === 'skip') { el.remove(); return; }
+        var reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+        var start = Date.now();
+        var minMs = reduce ? 0 : 1100;
+        var done = false;
+        var obs;
+        function hide() {
+          if (done) return;
+          done = true;
+          if (obs) obs.disconnect();
+          setTimeout(function () {
+            if (reduce) { el.remove(); return; }
+            el.classList.add('is-out');
+            setTimeout(function () { el.remove(); }, 300);
+          }, Math.max(0, minMs - (Date.now() - start)));
+        }
+        if (window.MutationObserver) {
+          obs = new MutationObserver(function () { if (root.firstChild) hide(); });
+          obs.observe(root, { childList: true });
+        }
+        // Se o app não montar, não prende a tela
+        setTimeout(hide, 8000);
+      })();
+    </script>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

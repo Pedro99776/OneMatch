@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
-import { Check, CheckCheck, Loader2, AlertCircle, Heart } from 'lucide-react';
+import { AlertCircle, Clock, User } from 'lucide-react';
+import '../../styles/chat.css';
 
 export const REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
 const LONG_PRESS_MS = 450;
@@ -16,10 +17,12 @@ function formatTime(isoString) {
  * - Segurar (celular) ou clicar com o botão direito/duplo clique (computador)
  *   abre as reações. Tocar na mesma reação de novo remove.
  * - status: 'pending' (enviando), 'failed' (toque para reenviar) ou undefined.
+ * - readBy: foto de quem leu, só na última mensagem minha que a pessoa leu.
+ * - animate: mensagem que acabou de chegar entra subindo.
  */
 export default function MessageBubble({
-  msg, isMine, isFirstInGroup, isLastInGroup, wasRead, myId,
-  contextLabel, onReact, onRetry, canReact,
+  msg, isMine, isFirstInGroup, isLastInGroup, myId, readBy = null, animate = false,
+  onReact, onRetry, canReact,
 }) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const pressTimer = useRef(null);
@@ -28,6 +31,7 @@ export default function MessageBubble({
   const myReaction = reactions[String(myId)] ?? reactions[myId] ?? null;
   const reactionList = Object.values(reactions).filter(Boolean);
   const isConfirmed = typeof msg.id === 'number';
+  const enter = animate ? 'animate-msg-in' : '';
 
   const openPicker = () => {
     if (canReact && isConfirmed) setPickerOpen(true);
@@ -46,35 +50,30 @@ export default function MessageBubble({
   // Despedida: aparece como um aviso no centro da conversa
   if (msg.kind === 'farewell') {
     return (
-      <div className="flex justify-center my-4 animate-fade-in">
-        <div className="max-w-[85%] text-center px-5 py-4 rounded-2xl border border-[rgba(139,92,246,0.2)] bg-fg/5">
-          <p className="text-[11px] uppercase tracking-wide text-gray-500 mb-1">
+      <div className={`flex justify-center my-4 ${enter}`}>
+        <div className="max-w-[85%] text-center px-5 py-4 rounded-2xl bg-surface-2">
+          <p className="text-xs font-semibold text-gray-400 mb-1">
             {isMine ? 'Sua despedida' : 'Mensagem de despedida'}
           </p>
-          <p className="text-sm text-gray-200 whitespace-pre-wrap break-words">{msg.content}</p>
+          <p className="font-heading text-base text-gray-100 whitespace-pre-wrap break-words">{msg.content}</p>
         </div>
       </div>
     );
   }
 
+  const isLikeComment = msg.kind === 'like_comment';
+
   const shape = isMine
     ? `${isFirstInGroup ? 'rounded-t-3xl' : 'rounded-t-[4px]'} rounded-bl-3xl rounded-br-[4px]`
     : `${isFirstInGroup ? 'rounded-t-3xl' : 'rounded-t-[4px]'} rounded-br-3xl rounded-bl-[4px]`;
 
-  const colors = isMine
-    ? 'bg-gradient-to-br from-purple-600 to-pink-600 text-white shadow-[0_4px_16px_rgba(168,85,247,0.3)]'
-    : 'bg-fg/5 backdrop-blur-md border border-fg/5 text-gray-100 shadow-[0_4px_16px_rgba(0,0,0,0.2)]';
+  const colors = isMine ? 'bg-act-500 text-white' : 'bg-surface-2 text-gray-100';
+  // Comentário da curtida é a primeira fala da conversa: vai na fonte das coisas humanas
+  const type = isLikeComment ? 'font-heading text-base leading-snug' : 'text-sm leading-relaxed';
 
   return (
-    <div className={`flex ${isMine ? 'justify-end' : 'justify-start'} ${isLastInGroup || reactionList.length ? 'mb-3' : 'mb-0.5'} animate-fade-in`}>
+    <div className={`flex ${isMine ? 'justify-end' : 'justify-start'} ${isLastInGroup || reactionList.length || readBy ? 'mb-3' : 'mb-0.5'} ${enter}`}>
       <div className={`relative max-w-[78%] flex flex-col ${isMine ? 'items-end' : 'items-start'} ${msg.status === 'pending' ? 'opacity-60' : ''}`}>
-        {msg.kind === 'like_comment' && (
-          <span className="flex items-center gap-1 text-[11px] text-pink-400 mb-1 px-1">
-            <Heart className="w-3 h-3 fill-current" />
-            {contextLabel || 'Comentário no like'}
-          </span>
-        )}
-
         <div
           role="button"
           tabIndex={0}
@@ -85,7 +84,7 @@ export default function MessageBubble({
           onContextMenu={(e) => { e.preventDefault(); openPicker(); }}
           onDoubleClick={openPicker}
           onClick={() => msg.status === 'failed' && onRetry?.(msg)}
-          className={`px-5 py-3 text-sm leading-relaxed select-text whitespace-pre-wrap break-words ${shape} ${colors} ${
+          className={`px-4 py-2.5 select-text whitespace-pre-wrap break-words ${type} ${shape} ${colors} ${
             msg.status === 'failed' ? 'ring-2 ring-red-500/70 cursor-pointer' : ''
           }`}
         >
@@ -96,7 +95,7 @@ export default function MessageBubble({
           <button
             type="button"
             onClick={openPicker}
-            className={`-mt-2 ${isMine ? 'mr-2' : 'ml-2'} px-2 py-0.5 rounded-full text-xs bg-surface-2 border border-[rgba(139,92,246,0.2)] shadow z-[1]`}
+            className={`-mt-2 ${isMine ? 'mr-2' : 'ml-2'} px-2 py-0.5 rounded-full text-xs bg-surface border border-line/15 z-[1]`}
             aria-label="Reações"
           >
             {reactionList.join(' ')}
@@ -111,21 +110,26 @@ export default function MessageBubble({
 
         {isLastInGroup && msg.status !== 'failed' && (
           <div className={`flex items-center gap-1.5 mt-1 ${isMine ? 'flex-row-reverse' : ''}`}>
-            {msg.status === 'pending' && <Loader2 className="w-3 h-3 animate-spin text-purple-400" />}
-            <span className="text-[11px] text-gray-500">{formatTime(msg.created_at)}</span>
-            {isMine && !msg.status && (
-              wasRead
-                ? <CheckCheck className="w-3.5 h-3.5 text-purple-400" aria-label="Lida" />
-                : <Check className="w-3.5 h-3.5 text-gray-500" aria-label="Enviada" />
-            )}
+            {msg.status === 'pending' && <Clock className="w-3 h-3 text-gray-500" aria-label="Enviando" />}
+            <span className="text-[11px] text-gray-500 tabular-nums">{formatTime(msg.created_at)}</span>
           </div>
+        )}
+
+        {readBy && (
+          <span className="mt-1 w-4 h-4 rounded-full overflow-hidden bg-surface-2 flex items-center justify-center" title="Lida">
+            {readBy.photo ? (
+              <img src={readBy.photo} alt={`Lida por ${readBy.name || 'seu match'}`} className="w-full h-full object-cover" />
+            ) : (
+              <User className="w-2.5 h-2.5 text-gray-400" aria-label={`Lida por ${readBy.name || 'seu match'}`} />
+            )}
+          </span>
         )}
 
         {pickerOpen && (
           <>
             <div className="fixed inset-0 z-40" onClick={() => setPickerOpen(false)} />
             <div
-              className={`absolute bottom-full mb-2 ${isMine ? 'right-0' : 'left-0'} z-50 flex gap-1 px-2 py-1.5 rounded-full glass-strong shadow-xl animate-fade-in`}
+              className={`chat-pop absolute bottom-full mb-2 ${isMine ? 'right-0' : 'left-0'} z-50 flex gap-1 px-2 py-1.5 rounded-full bg-surface border border-line/15 shadow-soft`}
               role="menu"
               aria-label="Escolher reação"
             >
@@ -135,8 +139,8 @@ export default function MessageBubble({
                   type="button"
                   role="menuitem"
                   onClick={() => choose(emoji)}
-                  className={`w-9 h-9 text-xl rounded-full flex items-center justify-center transition-transform hover:scale-125 ${
-                    myReaction === emoji ? 'bg-purple-500/30' : ''
+                  className={`w-9 h-9 text-xl rounded-full flex items-center justify-center transition-transform hover:scale-110 active:scale-95 motion-reduce:transition-none ${
+                    myReaction === emoji ? 'bg-act-500/15' : ''
                   }`}
                 >
                   {emoji}

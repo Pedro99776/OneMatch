@@ -125,8 +125,27 @@ DATABASES = {
         'PASSWORD': os.environ.get('DATABASE_PASSWORD', 'password'),
         'HOST': os.environ.get('DATABASE_HOST', 'localhost'),
         'PORT': os.environ.get('DATABASE_PORT', '5432'),
+        # O pooler do Supabase na porta 6543 trabalha em modo transação: a
+        # conexão do servidor muda a cada transação, então nada de cursor do
+        # lado do servidor nem prepared statement (o psycopg 3 prepara sozinho
+        # depois de 5 execuções iguais, por isso prepare_threshold=None).
+        'DISABLE_SERVER_SIDE_CURSORS': True,
+        'OPTIONS': {'prepare_threshold': None},
     }
 }
+
+# Pool de conexões (psycopg 3). A API fica longe do banco (EUA x São Paulo):
+# abrir conexão nova a cada requisição custava várias idas e voltas. Com o pool,
+# as conexões ficam abertas e são reaproveitadas. DATABASE_POOL=false desliga
+# sem mexer no código. O pool exige CONN_MAX_AGE=0 (o padrão).
+if os.environ.get('DATABASE_POOL', 'true').strip().lower() not in ('0', 'false', 'no', 'off'):
+    DATABASES['default']['OPTIONS']['pool'] = {
+        'min_size': int(os.environ.get('DATABASE_POOL_MIN', '1')),
+        'max_size': int(os.environ.get('DATABASE_POOL_MAX', '10')),
+        'timeout': 10,     # espera por uma conexão livre antes de dar erro
+        'max_idle': 300,   # fecha conexões paradas há 5 min
+        'max_lifetime': 1800,
+    }
 
 # Sem regras de senha (tamanho, senha comum etc.): decisão de produto.
 AUTH_PASSWORD_VALIDATORS = []

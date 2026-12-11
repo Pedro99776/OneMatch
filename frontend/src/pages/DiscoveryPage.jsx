@@ -1,14 +1,12 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
-import {
-  Heart, Sparkles, Loader2, RefreshCw, Info, MessageCircle,
-  SlidersHorizontal, PauseCircle, AlertCircle,
-} from 'lucide-react';
-import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
-import { Capacitor } from '@capacitor/core';
+import { useState, useEffect, useCallback, useReducer, useRef } from 'react';
+import { useNavigate, useLocation } from 'react-router-dom';
+import { RefreshCw, Info, SlidersHorizontal, PauseCircle, AlertCircle, User } from 'lucide-react';
 import { discoveryAPI, matchingAPI, safetyAPI, apiErrorMessage } from '../services/api';
 import { onNotification } from '../services/notifications';
 import { getUnseenEndedMatch, markEndedMatchSeen } from '../services/endedMatch';
+import { chatCache, prefetchChat } from '../services/chatCache';
+import { haptic } from '../services/haptics';
+import { markExploreUnlocked } from '../components/nav/useNavItems';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import AppLayout from '../components/AppLayout';
@@ -16,12 +14,18 @@ import FiltersSheet from '../components/discovery/FiltersSheet';
 import FullProfileView, { SafetyActions } from '../components/discovery/FullProfileView';
 import FeedActions from '../components/discovery/FeedActions';
 import SwipeCard from '../components/discovery/SwipeCard';
+import LikeCommentSheet from '../components/discovery/LikeCommentSheet';
+import MatchScene from '../components/discovery/MatchScene';
+import LikeDots from '../components/discovery/LikeDots';
+import ShortcutsHelp from '../components/discovery/ShortcutsHelp';
+import { DAILY_LIKES, likesUsedToday, setLikesUsedToday } from '../components/discovery/dailyLikes';
 import ProfileDetails, { primaryPhoto } from '../components/profile/ProfileDetails';
 import { useMediaQuery } from '../hooks/useMediaQuery';
-import LikeCommentSheet from '../components/discovery/LikeCommentSheet';
 import MatchEndedScreen from '../components/chat/MatchEndedScreen';
 import ReportModal from '../components/safety/ReportModal';
-import Portal from '../components/Portal';
+import Sheet from '../components/ui/Sheet';
+import { CardSkeleton, Skeleton } from '../components/ui/Skeleton';
+import '../styles/discovery.css';
 
 // Cache em memória: mantém a pilha de cards ao trocar de aba
 let cachedProfiles = [];
@@ -30,6 +34,16 @@ let cachedRelaxed = false;
 let cacheTimestamp = 0;
 const CACHE_TTL = 10 * 60 * 1000;
 let cacheEpoch = 0; // muda a cada logout: respostas antigas são descartadas
+
+// O Explorar estava pausado por um match (sobrevive à troca de tela):
+// quando o match acaba, a volta é avisada uma vez
+let sawActiveMatch = false;
+
+// Rede de segurança da saída do card: se ele não avisar, avança assim mesmo
+const EXIT_FALLBACK_MS = 600;
+
+// Coração de traço único do logo (desenhado uma vez no fim da pilha)
+const HEART = 'M57.5 91C55 89.3 52.5 87.6 50 86C22 66 8 50 10 33C12 18 26 10 38 12C46 13 50 20 50 27C50 20 54 13 62 12C74 10 88 18 90 33C92 50 78 66 50 86C47.5 87.6 45 89.3 42.5 91';
 
 // Fotos já pré-carregadas (persiste entre renders)
 const imageCache = new Map();
@@ -61,16 +75,23 @@ export function clearDiscoveryCache() {
   cachedCurrentIndex = 0;
   cachedRelaxed = false;
   cacheTimestamp = 0;
+  sawActiveMatch = false;
   imageCache.clear();
 }
 
-const haptic = (fn) => {
-  if (Capacitor.isNativePlatform()) fn().catch(() => {});
-};
+/** A outra pessoa do match guardado no chatCache. */
+function matchPartnerOf(myId) {
+  const match = chatCache.match;
+  if (!match) return null;
+  return match.user_1_id !== myId ? match.profile_user_1 : match.profile_user_2;
+}
+
+const isTyping = (target) => !!target?.closest?.('input, textarea, select, [contenteditable="true"]');
 
 export default function DiscoveryPage() {
-  const { profile, loadProfile, updateProfile } = useAuth();
+  const { user, profile, loadProfile, updateProfile } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const toast = useToast();
 
   const [profiles, setProfiles] = useState(cachedProfiles);
@@ -84,18 +105,29 @@ export default function DiscoveryPage() {
   const [limitReached, setLimitReached] = useState(false);
   const [matchLocked, setMatchLocked] = useState(false);
   const [swipeDirection, setSwipeDirection] = useState(null);
-  const [showMatch, setShowMatch] = useState(null);
+  const [showMatch, setShowMatch] = useState(null); // { profile, comment }
   const [showFullProfile, setShowFullProfile] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
+  const [showShortcuts, setShowShortcuts] = useState(false);
   const [commentTarget, setCommentTarget] = useState(null);
   const [reportTarget, setReportTarget] = useState(null);
   const [blockTarget, setBlockTarget] = useState(null);
   const [ended, setEnded] = useState(null);
+  const [, refreshPartner] = useReducer((n) => n + 1, 0);
+
+  const myId = profile?.user_id;
+  const [likesUsed, setLikesUsed] = useState(() => likesUsedToday(myId));
 
   const isDesktop = useMediaQuery('(min-width: 1024px)');
   const animatingRef = useRef(false);
+  const exitTimerRef = useRef(null);
   const profilesRef = useRef(profiles);
   profilesRef.current = profiles;
+  const currentPhotoRef = useRef(null);
+  const comingBackRef = useRef(false);
+  const lastMatchRef = useRef(null);
+  const lastBlockRef = useRef(null);
+  if (blockTarget) lastBlockRef.current = blockTarget;
 
   const currentProfile = profiles[currentIndex];
 
@@ -106,6 +138,23 @@ export default function DiscoveryPage() {
       return next;
     });
   }, []);
+
+  // ------------------------------------------------------------------ likes do dia
+
+  useEffect(() => {
+    setLikesUsed(likesUsedToday(myId));
+    // Virada do dia com o app aberto: relê ao voltar para a tela
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') setLikesUsed(likesUsedToday(myId));
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [myId]);
+
+  const countLikes = (used) => {
+    setLikesUsedToday(myId, used);
+    setLikesUsed(Math.min(DAILY_LIKES, used));
+  };
 
   // ------------------------------------------------------------------ feed
 
@@ -190,15 +239,55 @@ export default function DiscoveryPage() {
     if (profiles.length) preloadProfileImages(profiles, currentIndex);
   }, [profiles, currentIndex]);
 
-  // Carga inicial + aviso de match encerrado pela outra pessoa
+  const announceBack = useCallback(() => {
+    if (!comingBackRef.current) return;
+    comingBackRef.current = false;
+    toast.info('Explorar voltou', { id: 'explore-back' });
+  }, [toast]);
+
+  // Carga inicial + aviso de match encerrado pela outra pessoa.
+  // Se o Explorar estava pausado por um match, avisa que voltou (uma vez).
   const hasActiveMatch = !!profile?.has_active_match;
   useEffect(() => {
-    if (hasActiveMatch) return;
+    if (hasActiveMatch) {
+      sawActiveMatch = true;
+      return undefined;
+    }
+    // Voltou de um match: visto aqui antes, ou avisado pelo chat ao encerrar
+    if (sawActiveMatch || location.state?.matchEnded) {
+      sawActiveMatch = false;
+      comingBackRef.current = true;
+      if (location.state?.matchEnded) navigate(location.pathname, { replace: true, state: null });
+    }
     loadFeed();
     let alive = true;
-    getUnseenEndedMatch().then((info) => alive && info && setEnded(info));
+    getUnseenEndedMatch().then((info) => {
+      if (!alive) return;
+      // Quem foi pego de surpresa vê a explicação primeiro; o aviso vem depois
+      if (info) {
+        comingBackRef.current = true;
+        setEnded(info);
+      } else announceBack();
+    });
     return () => { alive = false; };
-  }, [hasActiveMatch, loadFeed]);
+  }, [hasActiveMatch, loadFeed, announceBack]);
+
+  // Explorar pausado: nome e foto do match vêm da conversa guardada
+  useEffect(() => {
+    if (!hasActiveMatch || chatCache.match) return undefined;
+    let alive = true;
+    prefetchChat().then(() => { if (alive) refreshPartner(); });
+    return () => { alive = false; };
+  }, [hasActiveMatch]);
+
+  // Saiu da tela no meio da saída do card: o card já foi decidido
+  useEffect(() => () => {
+    if (exitTimerRef.current) {
+      clearTimeout(exitTimerRef.current);
+      exitTimerRef.current = null;
+      cachedCurrentIndex += 1;
+    }
+  }, []);
 
   // ------------------------------------------------------------------ notificações em tempo real
 
@@ -207,15 +296,13 @@ export default function DiscoveryPage() {
       const resp = await matchingAPI.getCurrentMatch();
       const m = resp.status === 200 ? resp.data : null;
       if (m?.id) {
-        const myId = profile?.user_id;
         setMatchLocked(true);
-        setShowMatch(m.user_1_id === myId ? m.profile_user_2 : m.profile_user_1);
-        haptic(() => Haptics.notification({ type: NotificationType.Success }));
+        setShowMatch({ profile: m.user_1_id === myId ? m.profile_user_2 : m.profile_user_1, comment: null });
       }
     } finally {
       await loadProfile();
     }
-  }, [loadProfile, profile?.user_id]);
+  }, [loadProfile, myId]);
 
   const notificationHandlerRef = useRef(null);
   notificationHandlerRef.current = async (data) => {
@@ -223,9 +310,12 @@ export default function DiscoveryPage() {
       await showMatchFromServer();
     } else if (data.type === 'match_ended') {
       await loadProfile();
-      if (data.ended_by !== profile?.user_id) {
+      if (data.ended_by !== myId) {
         const info = await getUnseenEndedMatch();
-        if (info) setEnded(info);
+        if (info) {
+          comingBackRef.current = true;
+          setEnded(info);
+        }
       }
     }
   };
@@ -235,13 +325,20 @@ export default function DiscoveryPage() {
 
   // ------------------------------------------------------------------ ações
 
+  /** O card terminou de sair: mostra o próximo. */
+  const finishExit = useCallback(() => {
+    if (!exitTimerRef.current) return;
+    clearTimeout(exitTimerRef.current);
+    exitTimerRef.current = null;
+    setSwipeDirection(null);
+    setIndex((prev) => prev + 1);
+    animatingRef.current = false;
+  }, [setIndex]);
+
   const advance = (direction) => {
     setSwipeDirection(direction);
-    setTimeout(() => {
-      setSwipeDirection(null);
-      setIndex((prev) => prev + 1);
-      animatingRef.current = false;
-    }, 300);
+    clearTimeout(exitTimerRef.current);
+    exitTimerRef.current = setTimeout(finishExit, EXIT_FALLBACK_MS);
   };
 
   /**
@@ -253,15 +350,15 @@ export default function DiscoveryPage() {
     if (!target || matchLocked || limitReached || animatingRef.current) return;
     animatingRef.current = true;
     const likedProfile = target;
-    haptic(() => Haptics.impact({ style: ImpactStyle.Light }));
     advance('right');
 
     try {
       const { data } = await matchingAPI.giveLike(likedProfile.user_id, isSuperLike, comment);
+      countLikes(likesUsedToday(myId) + 1);
       if (data.is_match) {
         setMatchLocked(true);
-        haptic(() => Haptics.notification({ type: NotificationType.Success }));
-        setShowMatch(likedProfile);
+        lastMatchRef.current = likedProfile;
+        setShowMatch({ profile: likedProfile, comment });
         loadProfile();
       }
     } catch (err) {
@@ -273,6 +370,7 @@ export default function DiscoveryPage() {
       } else if (code === 'daily_limit') {
         // O like não valeu: devolve o card para a pessoa não perder o perfil
         setLimitReached(true);
+        countLikes(DAILY_LIKES);
         setProfiles((prev) => {
           const without = prev.filter((p) => p.user_id !== likedProfile.user_id);
           const idx = Math.min(cachedCurrentIndex, without.length);
@@ -310,13 +408,44 @@ export default function DiscoveryPage() {
     return true;
   };
 
-  // Setas do teclado no computador: ← passa, → curte
+  const likesBlocked = limitReached || matchLocked;
+  const commentLike = likesBlocked ? null : setCommentTarget;
+
+  /** Atalho C: curte a primeira resposta (ou a foto na tela) com comentário. */
+  const openCommentShortcut = () => {
+    if (!currentProfile || likesBlocked || animatingRef.current) return;
+    const prompt = currentProfile.prompts?.[0];
+    if (prompt) {
+      setCommentTarget({ kind: 'prompt', id: prompt.id, question: prompt.question, answer: prompt.answer });
+      return;
+    }
+    const photo = currentPhotoRef.current;
+    if (photo) setCommentTarget({ kind: 'photo', id: photo.id, image: photo.image });
+  };
+
+  // Teclado: ← passa, → curte; no computador, C comenta e ? mostra os atalhos.
+  // Esc fecha as janelas (cada janela cuida do próprio Esc).
   const keyHandlerRef = useRef(null);
   keyHandlerRef.current = (e) => {
-    if (showFullProfile || showFilters || commentTarget || reportTarget || blockTarget || showMatch) return;
-    if (e.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
-    if (e.key === 'ArrowLeft') handleSwipe('left');
-    else if (e.key === 'ArrowRight') handleSwipe('right');
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return;
+    if (ended || showMatch || hasActiveMatch) return;
+    if (showFullProfile || showFilters || showShortcuts || commentTarget || reportTarget || blockTarget) return;
+    if (e.key === '?' && isDesktop) {
+      e.preventDefault();
+      setShowShortcuts(true);
+      return;
+    }
+    if (!currentProfile) return;
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      handleSwipe('left');
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      handleSwipe('right');
+    } else if ((e.key === 'c' || e.key === 'C') && isDesktop) {
+      e.preventDefault();
+      openCommentShortcut();
+    }
   };
   useEffect(() => {
     const onKey = (e) => keyHandlerRef.current?.(e);
@@ -385,60 +514,55 @@ export default function DiscoveryPage() {
         ended={ended}
         onContinue={async () => {
           await markEndedMatchSeen(ended.id);
+          markExploreUnlocked();
           setEnded(null);
+          announceBack();
         }}
       />
     );
   }
 
   if (showMatch) {
-    const photo = primaryPhoto(showMatch);
     return (
-      <Portal><div className="fixed inset-0 z-50 bg-canvas/95 flex items-center justify-center p-6">
-        <div className="text-center animate-match-celebration">
-          <div className="relative mb-8">
-            <div className="w-32 h-32 rounded-full gradient-bg p-1 mx-auto animate-pulse-glow">
-              {photo ? (
-                <img src={photo} alt={showMatch.display_name} className="w-full h-full rounded-full object-cover" />
-              ) : (
-                <div className="w-full h-full rounded-full flex items-center justify-center">
-                  <Heart className="w-16 h-16 text-white fill-white animate-heartbeat" />
-                </div>
-              )}
-            </div>
-            <div className="absolute -top-4 left-1/4 text-4xl animate-float" style={{ animationDelay: '0.2s' }}>💜</div>
-            <div className="absolute -top-2 right-1/4 text-3xl animate-float" style={{ animationDelay: '0.5s' }}>❤️</div>
-          </div>
-          <h1 className="text-5xl font-extrabold font-heading gradient-text mb-3">Deu match!</h1>
-          <p className="text-gray-400 text-lg mb-2">
-            Você e <strong className="text-gray-100">{showMatch.display_name}</strong> se curtiram.
-          </p>
-          <p className="text-gray-500 text-sm mb-10 max-w-xs mx-auto">
-            Este é o seu único match. Vocês têm 48 horas para a primeira mensagem.
-          </p>
-          <button onClick={async () => { await loadProfile(); navigate('/chat'); }} className="back-button-intercept btn-primary text-lg !px-10 !py-4">
-            <span className="flex items-center gap-2">Ir para a conversa <MessageCircle className="w-5 h-5" /></span>
-          </button>
-        </div>
-      </div></Portal>
+      <MatchScene
+        me={profile}
+        them={showMatch.profile}
+        comment={showMatch.comment}
+        onChat={async () => {
+          await loadProfile();
+          navigate('/chat');
+        }}
+        onLater={() => {
+          setShowMatch(null);
+          loadProfile();
+        }}
+      />
     );
   }
 
   if (hasActiveMatch) {
+    const partner = matchPartnerOf(myId) || lastMatchRef.current;
+    const partnerPhoto = primaryPhoto(partner);
+    const partnerName = partner?.display_name;
     return (
       <AppLayout disableScroll>
-        <div className="flex-1 flex flex-col items-center justify-center px-6 text-center">
-          <div className="w-20 h-20 rounded-full bg-pink-500/10 flex items-center justify-center mb-6">
-            <Heart className="w-10 h-10 text-pink-500 fill-pink-500" />
+        <div className="flex-1 flex flex-col items-center justify-center px-6 text-center animate-fade-swap">
+          <div className="w-24 h-24 rounded-full overflow-hidden bg-surface-2 border border-line/10 flex items-center justify-center mb-6">
+            {partnerPhoto ? (
+              <img src={partnerPhoto} alt={partnerName || ''} className="w-full h-full object-cover" />
+            ) : (
+              <User className="w-10 h-10 text-gray-500" aria-hidden="true" />
+            )}
           </div>
-          <h2 className="text-2xl font-bold font-heading mb-3">Você está em um match</h2>
-          <p className="text-gray-400 mb-8 max-w-sm mx-auto">
-            No OneMatch é uma pessoa por vez. Para ver novos perfis, encerre o match atual pelo menu da conversa.
+          <h2 className="text-2xl font-semibold text-gray-100 mb-2">Explorar pausado.</h2>
+          <p className="text-gray-300 text-[17px] mb-2 max-w-sm">
+            {partnerName ? (
+              <>Você está conversando com <span className="font-heading font-semibold text-gray-100">{partnerName}</span>.</>
+            ) : 'Você está conversando com seu match.'}
           </p>
-          <button onClick={() => navigate('/chat')} className="btn-primary group">
-            <span className="flex items-center gap-2">
-              Ir para a conversa <MessageCircle className="w-5 h-5 group-hover:scale-110 transition-transform" />
-            </span>
+          <p className="text-sm text-gray-500 mb-8 max-w-xs">Novos perfis voltam quando o match terminar.</p>
+          <button onClick={() => navigate('/chat')} className="btn-primary">
+            <span>{partnerName ? `Ir para a conversa com ${partnerName}` : 'Ir para a conversa'}</span>
           </button>
         </div>
       </AppLayout>
@@ -447,36 +571,43 @@ export default function DiscoveryPage() {
 
   // ------------------------------------------------------------------ feed
 
+  const blockShown = blockTarget || lastBlockRef.current;
   const overlays = (
     <>
-      {showFilters && <FiltersSheet profile={profile} onClose={() => setShowFilters(false)} onSave={handleSaveFilters} />}
-      {commentTarget && currentProfile && (
-        <LikeCommentSheet
-          target={commentTarget}
-          name={currentProfile.display_name}
-          onCancel={() => setCommentTarget(null)}
-          onSend={(comment) => {
-            setCommentTarget(null);
-            setShowFullProfile(false);
-            handleLike(false, comment);
-          }}
-        />
-      )}
+      <FiltersSheet open={showFilters} profile={profile} onClose={() => setShowFilters(false)} onSave={handleSaveFilters} />
+      <LikeCommentSheet
+        open={!!commentTarget && !!currentProfile}
+        target={currentProfile ? commentTarget : null}
+        name={currentProfile?.display_name}
+        onCancel={() => setCommentTarget(null)}
+        onSend={(comment) => {
+          const target = currentProfile;
+          setCommentTarget(null);
+          setShowFullProfile(false);
+          // O card sai sozinho para a direita
+          handleLike(false, comment, target);
+        }}
+      />
+      {isDesktop && <ShortcutsHelp open={showShortcuts} onClose={() => setShowShortcuts(false)} />}
       {reportTarget && (
         <ReportModal userId={reportTarget.user_id} name={reportTarget.display_name} onClose={() => setReportTarget(null)} onDone={handleReported} />
       )}
-      {blockTarget && (
-        <Portal><div className="fixed inset-0 z-[130] bg-black/70 flex items-center justify-center p-6 animate-fade-in">
-          <div className="glass-strong rounded-2xl p-6 max-w-sm w-full animate-fade-in-up">
-            <h3 className="text-lg font-bold mb-2">Bloquear {blockTarget.display_name}?</h3>
-            <p className="text-sm text-gray-400 mb-6">Vocês não vão mais se ver no app. A pessoa não é avisada. Dá para desbloquear em Perfil.</p>
-            <div className="flex gap-3">
-              <button onClick={() => setBlockTarget(null)} className="back-button-intercept btn-secondary flex-1 !py-3"><span>Cancelar</span></button>
-              <button onClick={handleBlock} className="flex-1 py-3 rounded-full bg-red-600 text-white font-semibold hover:bg-red-500">Bloquear</button>
-            </div>
+      <Sheet
+        open={!!blockTarget}
+        onClose={() => setBlockTarget(null)}
+        title={blockShown ? `Bloquear ${blockShown.display_name}?` : 'Bloquear?'}
+        maxWidth={420}
+        footer={(
+          <div className="flex gap-3">
+            <button type="button" onClick={() => setBlockTarget(null)} className="btn-secondary flex-1 !py-3"><span>Cancelar</span></button>
+            <button type="button" onClick={handleBlock} className="flex-1 min-h-[48px] py-3 rounded-full bg-red-600 text-white font-semibold hover:bg-red-500 transition-colors">Bloquear</button>
           </div>
-        </div></Portal>
-      )}
+        )}
+      >
+        <p className="text-sm text-gray-400 leading-relaxed pb-1">
+          Vocês não vão mais se ver no app. A pessoa não é avisada. Dá para desbloquear em Perfil.
+        </p>
+      </Sheet>
     </>
   );
 
@@ -485,10 +616,10 @@ export default function DiscoveryPage() {
       <>
         <FullProfileView
           profile={currentProfile}
-          likesDisabled={limitReached || matchLocked}
+          likesDisabled={likesBlocked}
           onClose={() => setShowFullProfile(false)}
           onPass={() => { setShowFullProfile(false); handlePass(); }}
-          onLike={(isSuper) => { setShowFullProfile(false); handleLike(isSuper); }}
+          onLike={(isSuper) => { haptic.light(); setShowFullProfile(false); handleLike(isSuper); }}
           onCommentLike={setCommentTarget}
           onBlock={() => setBlockTarget(currentProfile)}
           onReport={() => setReportTarget(currentProfile)}
@@ -498,21 +629,44 @@ export default function DiscoveryPage() {
     );
   }
 
-  let content;
-  if (isLoading) {
-    content = (
-      <div className="flex flex-col items-center gap-4 animate-fade-in">
-        <Loader2 className="w-10 h-10 text-purple-400 animate-spin" />
-        <p className="text-gray-400">Carregando perfis...</p>
+  const column = 'flex-1 min-h-0 w-full max-w-sm lg:max-w-[400px] flex flex-col items-center gap-3 px-4 pt-3 pb-3 lg:p-0';
+  const showDots = !user?.is_premium;
+  const likesLeft = limitReached ? 0 : DAILY_LIKES - likesUsed;
+
+  // Esqueleto no formato do card (primeira carga e "buscando mais")
+  const skeleton = (
+    <div className="flex-1 min-h-0 w-full flex justify-center gap-8 lg:px-6 lg:pb-6 lg:pt-2">
+      <div className={column}>
+        <div className="relative w-full flex-1 min-h-0 max-h-[640px]">
+          <CardSkeleton className="!min-h-0" />
+        </div>
+        <div className="flex items-center justify-center gap-5 pt-1 flex-shrink-0" aria-hidden="true">
+          <Skeleton className="w-16 h-16 !rounded-full" />
+          <Skeleton className="w-12 h-12 !rounded-full" />
+          <Skeleton className="w-16 h-16 !rounded-full" />
+        </div>
       </div>
-    );
+      {isDesktop && (
+        <div className="flex-1 min-w-0 max-w-[560px] rounded-card bg-surface border border-line/10 p-6 space-y-4" aria-hidden="true">
+          <Skeleton className="h-8 w-1/2" />
+          <Skeleton className="h-4 w-3/4" />
+          <Skeleton className="h-4 w-2/3" />
+          <Skeleton className="h-40 w-full !rounded-card mt-6" />
+        </div>
+      )}
+    </div>
+  );
+
+  let content;
+  let fullWidth = false;
+  if (isLoading || (!currentProfile && isFetchingMore && !paused && !loadError)) {
+    content = skeleton;
+    fullWidth = true;
   } else if (paused) {
     content = (
-      <div className="text-center animate-fade-in-up px-2">
-        <div className="w-20 h-20 rounded-full bg-surface-2 flex items-center justify-center mx-auto mb-6">
-          <PauseCircle className="w-10 h-10 text-purple-400" />
-        </div>
-        <h2 className="text-2xl font-bold font-heading mb-3">Você está em pausa</h2>
+      <div className="text-center px-2 flex flex-col items-center animate-fade-swap">
+        <PauseCircle className="w-12 h-12 text-gray-500 mb-5" strokeWidth={1.5} aria-hidden="true" />
+        <h2 className="text-2xl font-semibold text-gray-100 mb-2">Você está em pausa</h2>
         <p className="text-gray-400 mb-8 max-w-sm mx-auto">
           Seu perfil não aparece para ninguém e você não vê novos perfis. Volte quando quiser.
         </p>
@@ -521,46 +675,48 @@ export default function DiscoveryPage() {
     );
   } else if (loadError && !currentProfile) {
     content = (
-      <div className="text-center animate-fade-in-up">
-        <div className="w-20 h-20 rounded-full bg-surface-2 flex items-center justify-center mx-auto mb-6">
-          <AlertCircle className="w-10 h-10 text-amber-400" />
-        </div>
-        <h2 className="text-2xl font-bold font-heading mb-3">Não deu para carregar</h2>
+      <div className="text-center flex flex-col items-center animate-fade-swap">
+        <AlertCircle className="w-12 h-12 text-gray-500 mb-5" strokeWidth={1.5} aria-hidden="true" />
+        <h2 className="text-2xl font-semibold text-gray-100 mb-2">Não deu para carregar</h2>
         <p className="text-gray-400 mb-8 max-w-sm mx-auto">Verifique sua conexão e tente de novo.</p>
         <button onClick={() => loadFeed(true)} className="btn-secondary"><span className="flex items-center gap-2"><RefreshCw className="w-5 h-5" /> Tentar de novo</span></button>
       </div>
     );
-  } else if (!currentProfile && isFetchingMore) {
-    content = (
-      <div className="flex flex-col items-center gap-4 animate-fade-in">
-        <Loader2 className="w-10 h-10 text-purple-400 animate-spin" />
-        <p className="text-gray-400">Buscando mais pessoas...</p>
-      </div>
-    );
   } else if (!currentProfile) {
     content = (
-      <div className="text-center animate-fade-in-up px-2">
-        <div className="w-20 h-20 rounded-full bg-surface-2 flex items-center justify-center mx-auto mb-6">
-          <Sparkles className="w-10 h-10 text-purple-400" />
-        </div>
-        <h2 className="text-2xl font-bold font-heading mb-3">Por enquanto é só</h2>
+      <div className="text-center px-2 flex flex-col items-center">
+        <svg viewBox="0 0 100 100" className="w-24 h-24 text-act-400 mb-6" aria-hidden="true">
+          <path
+            d={HEART}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            pathLength="1"
+            strokeDasharray="1"
+            className="animate-draw"
+          />
+        </svg>
+        <h2 className="text-xl font-semibold text-gray-100 mb-2 max-w-xs">Você viu todos os perfis dentro dos seus filtros.</h2>
         <p className="text-gray-400 mb-8 max-w-sm mx-auto">
-          Você viu todo mundo disponível agora. Novas pessoas entram todos os dias. Ampliar a distância ou a faixa de idade também ajuda.
+          Novas pessoas entram todos os dias. Ampliar a distância ou a faixa de idade também ajuda.
         </p>
         <div className="flex flex-col sm:flex-row gap-3 justify-center">
-          <button onClick={() => loadFeed(true)} className="btn-secondary group">
-            <span className="flex items-center gap-2"><RefreshCw className="w-5 h-5 transition-transform group-hover:rotate-180 duration-500" /> Atualizar</span>
-          </button>
           <button onClick={() => setShowFilters(true)} className="btn-primary">
             <span className="flex items-center gap-2"><SlidersHorizontal className="w-5 h-5" /> Ajustar filtros</span>
+          </button>
+          <button onClick={() => loadFeed(true)} className="btn-secondary">
+            <span className="flex items-center gap-2"><RefreshCw className="w-5 h-5" /> Atualizar</span>
           </button>
         </div>
       </div>
     );
   } else {
+    fullWidth = true;
     const banner = (relaxed || limitReached) && (
-      <div className="w-full px-4 py-2 rounded-xl text-xs border flex items-start gap-2 flex-shrink-0 animate-fade-in bg-purple-500/10 border-line/30 text-gray-200">
-        <Info className="w-4 h-4 flex-shrink-0 mt-px text-purple-400" />
+      <div className="w-full px-4 py-2.5 rounded-field text-xs flex items-start gap-2 flex-shrink-0 animate-fade-swap bg-soft text-gray-200">
+        <Info className="w-4 h-4 flex-shrink-0 mt-px text-act-400" />
         {limitReached ? (
           <span>Você usou seus likes de hoje. Ainda dá para ver perfis; os likes voltam à meia-noite.</span>
         ) : (
@@ -571,44 +727,63 @@ export default function DiscoveryPage() {
         )}
       </div>
     );
-    const commentLike = limitReached || matchLocked ? null : setCommentTarget;
 
     content = (
       <div className="flex-1 min-h-0 w-full flex justify-center gap-8 lg:px-6 lg:pb-6 lg:pt-2">
-        <div className="flex-1 min-h-0 w-full max-w-sm lg:max-w-[400px] flex flex-col items-center gap-3 px-4 pt-3 pb-3 lg:p-0">
+        <div className={column}>
+          {showDots && <LikeDots remaining={likesLeft} total={DAILY_LIKES} className="flex-shrink-0 pt-0.5" />}
           {banner}
           <div className="relative w-full flex-1 min-h-0 max-h-[640px]">
             <SwipeCard
+              key={currentProfile.user_id}
               profile={currentProfile}
               nextProfile={profiles[currentIndex + 1]}
               exitDirection={swipeDirection}
               onSwipe={handleSwipe}
+              onExited={finishExit}
               onOpen={isDesktop ? null : () => setShowFullProfile(true)}
               onCommentLike={isDesktop ? commentLike : null}
+              onPhotoChange={(photo) => { currentPhotoRef.current = photo; }}
               showInfoButton={!isDesktop}
             />
           </div>
           <FeedActions
             onPass={handlePass}
-            onLike={(isSuper) => handleLike(isSuper)}
+            onLike={(isSuper) => { haptic.light(); handleLike(isSuper); }}
             likesDisabled={limitReached}
             className="flex-shrink-0 pt-1"
           />
+          {isDesktop && (
+            <button
+              type="button"
+              onClick={() => setShowShortcuts(true)}
+              className="text-xs font-medium text-gray-500 hover:text-gray-300 transition-colors flex-shrink-0"
+              title="Atalhos do teclado (?)"
+            >
+              Atalhos do teclado
+            </button>
+          )}
         </div>
 
         {isDesktop && (
           <aside
             key={currentProfile.user_id}
-            className="flex-1 min-w-0 max-w-[560px] overflow-y-auto hide-scrollbar rounded-3xl bg-surface border border-line/10 pb-8 animate-fade-in"
+            className="flex-1 min-w-0 max-w-[560px] overflow-y-auto hide-scrollbar rounded-card bg-surface border border-line/10 pb-8 animate-fade-swap"
             aria-label={`Perfil de ${currentProfile.display_name}`}
           >
             <div className="px-6 pt-6">
-              <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Perfil completo</p>
-              <h2 className="text-2xl font-bold font-heading text-gray-100 mt-1">
-                {currentProfile.display_name}{currentProfile.age ? `, ${currentProfile.age}` : ''}
+              <p className="text-sm font-semibold text-gray-400">Perfil completo</p>
+              <h2 className="text-[28px] leading-tight font-heading text-gray-100 mt-1">
+                <span className="font-semibold">{currentProfile.display_name}</span>
+                {currentProfile.age ? <span className="font-normal">, {currentProfile.age}</span> : null}
               </h2>
             </div>
-            <ProfileDetails profile={currentProfile} showHero={false} onCommentLike={commentLike} />
+            <ProfileDetails
+              profile={currentProfile}
+              showHero={false}
+              onCommentLike={commentLike}
+              onLikePrompt={commentLike}
+            />
             <SafetyActions
               onBlock={() => setBlockTarget(currentProfile)}
               onReport={() => setReportTarget(currentProfile)}
@@ -624,7 +799,7 @@ export default function DiscoveryPage() {
     <button
       type="button"
       onClick={() => setShowFilters(true)}
-      className="w-10 h-10 rounded-full bg-surface-2 border border-line/30 flex items-center justify-center text-purple-400 hover:bg-purple-500/15 transition-colors"
+      className="w-10 h-10 rounded-full bg-surface-2 border border-line/15 flex items-center justify-center text-gray-200 hover:bg-fg/10 transition-colors"
       aria-label="Filtros"
       title="Filtros"
     >
@@ -632,10 +807,9 @@ export default function DiscoveryPage() {
     </button>
   );
 
-  const isFeed = !isLoading && !paused && !!currentProfile;
   return (
-    <AppLayout disableScroll width={isFeed ? 'wide' : 'narrow'} headerAction={paused ? null : filtersButton}>
-      <div className={`flex-1 min-h-0 flex flex-col items-center justify-center relative overflow-hidden w-full ${isFeed ? '' : 'px-6 py-3'}`}>
+    <AppLayout disableScroll width={fullWidth ? 'wide' : 'narrow'} headerAction={paused ? null : filtersButton}>
+      <div className={`flex-1 min-h-0 flex flex-col items-center justify-center relative overflow-hidden w-full ${fullWidth ? '' : 'px-6 py-3'}`}>
         {content}
       </div>
       {overlays}

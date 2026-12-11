@@ -1,8 +1,10 @@
 import { useState } from 'react';
-import { Camera, Trash2, Loader2 } from 'lucide-react';
+import { Plus, X } from 'lucide-react';
 
 export default function StepPhotos({ formData, setFormData }) {
   const [error, setError] = useState('');
+  // Foto que acabou de entrar: só ela ganha a animação de assentar
+  const [justAdded, setJustAdded] = useState(null);
 
   const compressImage = (file) => {
     return new Promise((resolve, reject) => {
@@ -77,6 +79,7 @@ export default function StepPhotos({ formData, setFormData }) {
       };
       
       setFormData({ ...formData, photos: newPhotos });
+      setJustAdded(index);
     } catch (err) {
       console.error(err);
       setError('Erro ao processar imagem.');
@@ -109,61 +112,53 @@ export default function StepPhotos({ formData, setFormData }) {
   };
 
   const photos = formData.photos || Array(6).fill(null);
-  
-  return (
-    <div className="space-y-6 animate-fade-in">
-      <div className="text-center mb-6">
-        <h2 className="text-2xl font-bold font-heading mb-2">Suas Fotos</h2>
-        <p className="text-gray-400 text-sm">Adicione até 6 fotos (adicione legendas se quiser!)</p>
-      </div>
 
+  return (
+    <div>
       {error && (
-        <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm text-center">
-          {error}
-        </div>
+        <p role="alert" className="mb-4 px-4 py-3 rounded-field bg-red-500/10 text-red-400 text-sm">{error}</p>
       )}
 
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
         {[...Array(6)].map((_, index) => {
           const photo = photos[index];
           return (
             <div key={index} className="flex flex-col gap-2">
-              <div className="relative aspect-[3/4] rounded-2xl overflow-hidden bg-surface border border-[rgba(139,92,246,0.15)] group">
+              <div className="relative aspect-[3/4] rounded-field overflow-hidden bg-surface border border-line/10">
                 {photo?.preview ? (
-                  <>
+                  <div key={photo.preview} className={`absolute inset-0 ${justAdded === index ? 'ob-settle' : ''}`}>
                     <img src={photo.preview} alt="" className="w-full h-full object-cover" />
                     <button
                       type="button"
                       onClick={() => handleRemovePhoto(index)}
-                      className="absolute top-2 right-2 w-8 h-8 rounded-full bg-black/60 flex items-center justify-center text-white hover:bg-red-600 transition-colors z-10"
+                      className="absolute top-2 right-2 w-8 h-8 rounded-full bg-black/60 flex items-center justify-center text-white hover:bg-black/80 transition-colors"
+                      aria-label="Remover foto"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      <X className="w-4 h-4" />
                     </button>
                     {photo.is_primary && (
-                      <div className="absolute bottom-2 left-2 px-2 py-1 rounded-md bg-purple-600 text-[10px] text-white font-medium uppercase tracking-wider shadow-lg">
+                      <span className="absolute bottom-2 left-2 px-2 py-1 rounded-full bg-black/60 text-[11px] text-white font-semibold">
                         Principal
-                      </div>
+                      </span>
                     )}
-                  </>
+                  </div>
                 ) : (
-                  <label className="absolute inset-0 flex flex-col items-center justify-center cursor-pointer hover:bg-surface-2 transition-colors">
-                    <div className="w-10 h-10 rounded-full bg-purple-500/10 flex items-center justify-center mb-2">
-                      <Camera className="w-5 h-5 text-purple-400" />
-                    </div>
-                    <span className="text-xs text-gray-500 font-medium">Adicionar</span>
-                    <input type="file" accept="image/jpeg, image/png, image/webp" className="hidden" onChange={(e) => handlePhotoUpload(e, index)} />
+                  <label className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 cursor-pointer border-2 border-dashed border-line/20 rounded-field hover:bg-fg/[0.03] hover:border-line/40 transition-colors">
+                    <Plus className="w-5 h-5 text-act-400" />
+                    <span className="text-xs text-gray-400 font-medium">{index === 0 ? 'Foto principal' : 'Adicionar'}</span>
+                    <input type="file" accept="image/jpeg, image/png, image/webp" className="sr-only" onChange={(e) => handlePhotoUpload(e, index)} />
                   </label>
                 )}
               </div>
-              
-              {/* Caption input appears only if photo exists */}
+
               {photo?.preview && (
                 <input
                   type="text"
                   value={photo.caption || ''}
                   onChange={(e) => handleCaptionChange(index, e.target.value)}
-                  placeholder="Escreva uma legenda..."
-                  className="w-full bg-surface border border-[rgba(139,92,246,0.15)] rounded-xl px-3 py-2 text-xs text-gray-200 placeholder-gray-500 focus:outline-none focus:border-purple-500"
+                  placeholder="Legenda (opcional)"
+                  aria-label="Legenda da foto"
+                  className="input-field !py-2 !px-3 text-sm"
                   maxLength={150}
                 />
               )}

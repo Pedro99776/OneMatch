@@ -44,14 +44,14 @@ export function AuthProvider({ children }) {
       if (savedProfile) setProfile(JSON.parse(savedProfile));
 
       if (token) {
+        // Sessão já guardada no aparelho: abre na hora com ela e confirma com o
+        // servidor em segundo plano (cada ida ao servidor custa mais de 1 s).
+        if (savedUser && savedProfile) setLoading(false);
         try {
-          // Busca dados do usuário usando o token armazenado
-          const { data: userData } = await authAPI.getMe();
+          // Conta e perfil ao mesmo tempo: um não depende do outro
+          const [{ data: userData }] = await Promise.all([authAPI.getMe(), loadProfile()]);
           setUser(userData);
           await Preferences.set({ key: 'auth_user', value: JSON.stringify(userData) });
-
-          // Tenta carregar o perfil completo também
-          await loadProfile();
         } catch (error) {
           // Apenas apaga os tokens se o erro for definitivamente de autenticação (401/403)
           // Se for erro de rede (undefined status), mantém os tokens e o cache local

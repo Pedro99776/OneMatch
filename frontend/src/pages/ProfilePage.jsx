@@ -1,8 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  User, Camera, LogOut, Loader2, Trash2, MapPin, Pencil, Lock, AlertTriangle, X, LocateFixed, MessageSquareQuote,
-  Eye, Plus, CalendarClock, Star, Settings, ArrowLeft, ChevronRight, MoreHorizontal, SlidersHorizontal, Palette,
+  User, Camera, LogOut, Loader2, Trash2, Pencil, Lock, LocateFixed, MessageSquareQuote,
+  Eye, Plus, CalendarClock, Star, Settings, ArrowLeft, ChevronRight, MoreHorizontal, MapPin,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { profileAPI, storeTokens, clearStoredSession, apiErrorMessage } from '../services/api';
@@ -18,8 +18,53 @@ import TrustCard from '../components/settings/TrustCard';
 import PrivacyCard from '../components/settings/PrivacyCard';
 import { Geolocation } from '@capacitor/geolocation';
 import { Capacitor } from '@capacitor/core';
-import Portal from '../components/Portal';
 import SectionCard, { SectionAction } from '../components/ui/SectionCard';
+import Sheet from '../components/ui/Sheet';
+import { profileCompletion } from '../components/nav/useNavItems';
+import LivePreview from '../components/onboarding/LivePreview';
+import { chipClass } from '../components/onboarding/fields';
+import '../styles/profile.css';
+
+// Campos do formulário "Informações" que mudam o cartão do perfil
+const INFO_FIELDS = [
+  'display_name', 'bio', 'gender', 'looking_for', 'height_cm', 'religion', 'politics', 'children',
+  'education', 'university', 'job_title', 'company', 'city', 'state',
+];
+
+/**
+ * Guarda o último valor não vazio: a janela continua mostrando o conteúdo
+ * enquanto anima a saída, mesmo depois de o estado voltar a null.
+ */
+function useLingering(value) {
+  const ref = useRef(value);
+  if (value) ref.current = value;
+  return value || ref.current;
+}
+
+/** Anel de perfil completo em volta da foto. */
+function CompletionRing({ value, size = 128, stroke = 4, children }) {
+  const r = (size - stroke) / 2;
+  const c = 2 * Math.PI * r;
+  return (
+    <div className="relative" style={{ width: size, height: size }}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="absolute inset-0 -rotate-90" aria-hidden="true">
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} className="stroke-line/15" />
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          strokeWidth={stroke}
+          strokeLinecap="round"
+          strokeDasharray={c}
+          strokeDashoffset={c * (1 - value / 100)}
+          className="pf-ring stroke-act-500"
+        />
+      </svg>
+      <div className="absolute rounded-full overflow-hidden" style={{ inset: stroke + 4 }}>{children}</div>
+    </div>
+  );
+}
 
 function ageFromDob(dob) {
   if (!dob) return null;
@@ -67,6 +112,10 @@ export default function ProfilePage({ section = 'profile' }) {
 
   
   const [photoMenu, setPhotoMenu] = useState(null);
+  const photoInputRef = useRef(null);
+  // Conteúdo das janelas continua visível enquanto elas fecham
+  const menuPhoto = useLingering(photoMenu);
+  const pendingUpload = useLingering(uploadPreview);
 
   const toast = useToast();
 
@@ -492,9 +541,10 @@ export default function ProfilePage({ section = 'profile' }) {
      }
   };
 
+
   const genderLabels = { M: 'Masculino', F: 'Feminino' };
   const lookingForLabels = { M: 'Homens', F: 'Mulheres', A: 'Todos' };
-  
+
   const getChoiceLabel = (choices, val) => choices.find(c => c.value === val)?.label || null;
 
   const isSettings = section === 'settings';
@@ -502,124 +552,141 @@ export default function ProfilePage({ section = 'profile' }) {
   const promptsCount = profile?.prompts?.length || 0;
   const age = ageFromDob(user?.date_of_birth);
 
-  const startEditInfo = () => {
+  // Abre a edição e leva o foco ao campo pedido
+  const startEditInfo = (focusName = null) => {
     setIsEditingInfo(true);
-    requestAnimationFrame(() => document.getElementById('profile-info')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    requestAnimationFrame(() => {
+      const section = document.getElementById('profile-info');
+      section?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (focusName) setTimeout(() => section?.querySelector(`[name="${focusName}"]`)?.focus({ preventScroll: true }), 50);
+    });
   };
   const openNewPrompt = () => {
     setPromptData({ id: null, question: '', answer: '' });
     setShowPromptModal(true);
   };
+  const pickPhoto = () => {
+    document.getElementById('profile-photos')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    photoInputRef.current?.click();
+  };
+
+  // Mesma conta do anel da navegação
+  const completeness = profileCompletion(profile) ?? 0;
+  const missing = (n, one, many) => (n === 1 ? `falta ${one}` : `faltam ${n} ${many}`);
+  const nextStep = (() => {
+    if (!profile) return null;
+    if (photosCount < 3) return { text: missing(3 - photosCount, 'uma foto', 'fotos'), action: pickPhoto };
+    if (!profile.bio) return { text: 'falta sua bio', action: () => startEditInfo('bio') };
+    if (promptsCount < 3) return { text: missing(3 - promptsCount, 'uma resposta', 'respostas'), action: openNewPrompt };
+    if (!profile.job_title) return { text: 'falta sua profissão', action: () => startEditInfo('job_title') };
+    if (!profile.height_cm) return { text: 'falta sua altura', action: () => startEditInfo('height_cm') };
+    if (!profile.education) return { text: 'falta sua escolaridade', action: () => startEditInfo('education') };
+    return null;
+  })();
+
+  // Cartão como os outros veem; durante a edição, já com o que está sendo digitado
+  const previewProfile = useMemo(() => {
+    if (!profile) return null;
+    const edits = isEditingInfo ? Object.fromEntries(INFO_FIELDS.map((k) => [k, formData[k]])) : {};
+    return { ...profile, ...edits, photos: localPhotos, age, is_verified: user?.is_verified };
+  }, [profile, formData, isEditingInfo, localPhotos, age, user?.is_verified]);
+
+  const labelClass = 'block text-sm font-semibold text-gray-400 mb-1.5';
 
   // Campo vazio vira convite para preencher, em vez de "—"
-  const shown = (value, addLabel = 'Adicionar') => (value
-    ? <p className="text-gray-100 text-sm">{value}</p>
+  const shown = (value, addLabel = 'Adicionar', focusName = null) => (value
+    ? <p className="text-gray-100 text-[15px]">{value}</p>
     : (
-      <button type="button" onClick={startEditInfo} className="inline-flex items-center gap-1 text-sm font-medium text-purple-400 hover:text-purple-300">
+      <button type="button" onClick={() => startEditInfo(focusName)} className="inline-flex items-center gap-1 text-sm font-semibold text-act-400 hover:text-act-300">
         <Plus className="w-3.5 h-3.5" /> {addLabel}
       </button>
     ));
-  const field = (label, editor, value, addLabel) => (
+  const field = (label, editor, value, focusName, addLabel) => (
     <div>
-      <label className="block text-xs font-medium text-gray-500 uppercase tracking-wider mb-1.5">{label}</label>
-      {isEditingInfo ? editor : shown(value, addLabel)}
+      <span className={labelClass}>{label}</span>
+      {isEditingInfo ? editor : shown(value, addLabel, focusName)}
     </div>
   );
-  const select = (name, options) => (
-    <select name={name} value={formData[name]} onChange={handleChange} className="input-field text-sm">
+  const select = (name, options, label) => (
+    <select name={name} value={formData[name] ?? ''} onChange={handleChange} aria-label={label} className="input-field text-base">
       <option value="">Selecione</option>{options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
     </select>
   );
-  const text = (name) => <input type="text" name={name} value={formData[name]} onChange={handleChange} className="input-field text-sm" />;
-
-  const checklist = [
-    { done: photosCount >= 3, label: 'Adicionar pelo menos 3 fotos', action: () => document.getElementById('profile-photos')?.scrollIntoView({ behavior: 'smooth' }) },
-    { done: !!profile?.bio, label: 'Escrever sua bio', action: startEditInfo },
-    { done: promptsCount >= 3, label: 'Responder 3 perguntas', action: openNewPrompt },
-    { done: !!profile?.job_title, label: 'Contar sua profissão', action: startEditInfo },
-    { done: !!profile?.height_cm, label: 'Informar sua altura', action: startEditInfo },
-    { done: !!profile?.education, label: 'Informar sua escolaridade', action: startEditInfo },
-  ];
-  const doneCount = checklist.filter(c => c.done).length;
-  const completeness = Math.round((doneCount / checklist.length) * 100);
-  const nextSteps = checklist.filter(c => !c.done).slice(0, 3);
+  const text = (name, label) => <input type="text" name={name} value={formData[name] ?? ''} onChange={handleChange} aria-label={label} className="input-field text-base" />;
 
   const filterChips = (values, options) => (values?.length
-    ? values.map(val => <span key={val} className="px-3 py-1.5 rounded-full text-xs font-medium bg-purple-500/15 border border-purple-500/40 text-purple-300">{options.find(o => o.value === val)?.label || val}</span>)
+    ? values.map(val => <span key={val} className="px-3 py-1.5 rounded-full text-sm font-medium bg-surface-2 border border-line/15 text-gray-200">{options.find(o => o.value === val)?.label || val}</span>)
     : <p className="text-gray-400 text-sm">Sem filtro</p>);
-  const filterPicker = (name, options) => options.filter(opt => opt.value !== 'prefer_not_to_say').map(opt => (
-    <button
-      key={opt.value}
-      type="button"
-      onClick={() => handleMultiSelect(name, opt.value)}
-      className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${
-        (formData[name] || []).includes(opt.value)
-          ? 'bg-purple-500/20 border-purple-500 text-purple-300'
-          : 'bg-transparent border-line/30 text-gray-400 hover:border-purple-400'
-      }`}
-    >
-      {opt.label}
-    </button>
-  ));
+  const filterPicker = (name, options) => options.filter(opt => opt.value !== 'prefer_not_to_say').map(opt => {
+    const selected = (formData[name] || []).includes(opt.value);
+    return (
+      <button key={opt.value} type="button" aria-pressed={selected} onClick={() => handleMultiSelect(name, opt.value)} className={chipClass(selected)}>
+        {opt.label}
+      </button>
+    );
+  });
+
+  const errorBox = profileError && (
+    <p role="alert" className="mb-4 px-4 py-3 rounded-field bg-red-500/10 text-red-400 text-sm">{profileError}</p>
+  );
+
+  const primaryImage = profile?.photos?.length > 0
+    ? (profile.photos.find(p => p.is_primary)?.image || profile.photos[0].image)
+    : null;
 
   const profileContent = (
     <div className="space-y-5">
-      {/* Cabeçalho */}
+      {/* Cabeçalho: foto com o anel de perfil completo */}
       <div className="text-center pt-2">
         <div className="relative inline-block mb-4">
-          <button
-            type="button"
-            className="block w-28 h-28 rounded-full gradient-bg p-0.5"
-            onClick={() => setShowPreviewModal(true)}
-            aria-label="Ver como os outros te veem"
-          >
-            <span className="w-full h-full rounded-full bg-surface-2 flex items-center justify-center overflow-hidden">
-              {profile?.photos?.length > 0 ? (
-                <img src={profile.photos.find(p => p.is_primary)?.image || profile.photos[0].image} alt="" className="w-full h-full object-cover" />
-              ) : <User className="w-12 h-12 text-gray-500" />}
-            </span>
-          </button>
-          <label className="absolute bottom-0 right-0 w-9 h-9 rounded-full gradient-bg flex items-center justify-center cursor-pointer hover:scale-110 transition-transform border-2 border-canvas" aria-label="Adicionar foto">
+          <CompletionRing value={completeness}>
+            <button
+              type="button"
+              className="w-full h-full bg-surface-2 flex items-center justify-center"
+              onClick={() => setShowPreviewModal(true)}
+              aria-label="Ver como os outros te veem"
+            >
+              {primaryImage ? <img src={primaryImage} alt="" className="w-full h-full object-cover" /> : <User className="w-12 h-12 text-gray-500" />}
+            </button>
+          </CompletionRing>
+          <label className="absolute bottom-1 right-1 w-9 h-9 rounded-full bg-act-500 hover:bg-act-600 flex items-center justify-center cursor-pointer transition-colors border-2 border-canvas" aria-label="Adicionar foto">
             {isUploadingPhoto ? <Loader2 className="w-4 h-4 text-white animate-spin" /> : <Camera className="w-4 h-4 text-white" />}
-            <input type="file" accept="image/*" className="hidden" onChange={handlePhotoUpload} disabled={isUploadingPhoto} />
+            <input ref={photoInputRef} type="file" accept="image/*" className="sr-only" onChange={handlePhotoUpload} disabled={isUploadingPhoto} />
           </label>
         </div>
-        <h1 className="text-2xl font-bold font-heading text-gray-100">
-          {profile?.display_name || 'Seu perfil'}{age ? `, ${age}` : ''}
+        <h1 className="text-[1.75rem] leading-tight font-heading text-gray-100">
+          {profile?.display_name || 'Seu perfil'}{age ? <span className="tabular-nums">, {age}</span> : ''}
         </h1>
         {profile?.city && (
-          <div className="flex items-center justify-center gap-1.5 text-gray-400 text-sm mt-1">
-            <MapPin className="w-4 h-4" /><span>{[profile.city, profile.state].filter(Boolean).join(', ')}</span>
-          </div>
+          <p className="flex items-center justify-center gap-1.5 text-gray-400 text-sm mt-1">
+            <MapPin className="w-4 h-4" aria-hidden="true" />{[profile.city, profile.state].filter(Boolean).join(', ')}
+          </p>
         )}
-        <button onClick={() => setShowPreviewModal(true)} className="mx-auto mt-4 flex items-center justify-center gap-2 px-4 py-2 rounded-full border border-purple-500/30 text-purple-400 hover:bg-purple-500/10 transition-colors text-sm font-medium">
-          <Eye className="w-4 h-4" /> Ver como os outros te veem
-        </button>
+
+        {nextStep ? (
+          <button
+            type="button"
+            onClick={nextStep.action}
+            className="mt-3 inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-sm hover:bg-fg/5 transition-colors"
+          >
+            <span className="font-semibold text-gray-100 tabular-nums">{completeness}%</span>
+            <span className="text-gray-400">completo ·</span>
+            <span className="font-semibold text-act-400">{nextStep.text}</span>
+            <ChevronRight className="w-4 h-4 text-act-400" aria-hidden="true" />
+          </button>
+        ) : profile && (
+          <p className="mt-3 text-sm text-gray-400">Perfil completo</p>
+        )}
+
+        <div className="mt-3 lg:hidden">
+          <button type="button" onClick={() => setShowPreviewModal(true)} className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-full border border-line/20 text-gray-200 hover:bg-fg/5 transition-colors text-sm font-semibold">
+            <Eye className="w-4 h-4" /> Ver como os outros te veem
+          </button>
+        </div>
       </div>
 
-      {/* Perfil completo */}
-      {completeness < 100 && (
-        <div className="rounded-2xl border border-line/20 bg-purple-500/5 p-5">
-          <div className="flex items-center justify-between mb-2">
-            <p className="text-sm font-semibold text-gray-100">Seu perfil está {completeness}% completo</p>
-            <span className="text-xs text-gray-500">{doneCount}/{checklist.length}</span>
-          </div>
-          <div className="h-2 rounded-full bg-fg/10 overflow-hidden mb-3">
-            <div className="h-full gradient-bg rounded-full transition-all" style={{ width: `${completeness}%` }} />
-          </div>
-          <p className="text-xs text-gray-400 mb-3">Perfis completos recebem mais curtidas. Próximos passos:</p>
-          <div className="flex flex-wrap gap-2">
-            {nextSteps.map(step => (
-              <button key={step.label} type="button" onClick={step.action} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium bg-surface border border-line/20 text-gray-200 hover:border-purple-400 transition-colors">
-                <Plus className="w-3 h-3 text-purple-400" /> {step.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
       {/* Fotos */}
-      <SectionCard id="profile-photos" icon={Camera} title="Fotos" subtitle={`${photosCount} de 6 · a estrela marca a principal`}>
+      <SectionCard id="profile-photos" title="Fotos" subtitle={<><span className="tabular-nums">{photosCount} de 6</span> · a estrela marca a principal</>}>
         <div className="grid grid-cols-3 gap-2.5">
           {[...Array(6)].map((_, index) => {
             const photo = localPhotos?.[index];
@@ -632,25 +699,25 @@ export default function ProfilePage({ section = 'profile' }) {
                   onDragOver={handleDragOver}
                   onDrop={(e) => handleDrop(e, photo.id)}
                   onClick={() => setPhotoMenu(photo)}
-                  className={`relative aspect-[4/5] rounded-xl overflow-hidden border cursor-pointer ${draggedPhotoId === photo.id ? 'opacity-50 border-purple-500' : 'border-line/15'}`}
+                  className={`relative aspect-[4/5] rounded-field overflow-hidden border cursor-pointer ${draggedPhotoId === photo.id ? 'opacity-50 border-act-500' : 'border-line/15'}`}
                 >
                   <img src={photo.image} alt="" className="w-full h-full object-cover pointer-events-none" />
                   {photo.is_primary && (
-                    <span className="absolute top-1.5 left-1.5 w-8 h-8 rounded-full gradient-bg flex items-center justify-center shadow" title="Foto principal" aria-label="Foto principal">
-                      <Star className="w-4 h-4 text-white fill-white" />
+                    <span className="absolute top-1.5 left-1.5 w-7 h-7 rounded-full bg-act-500 flex items-center justify-center" title="Foto principal" aria-label="Foto principal">
+                      <Star className="w-3.5 h-3.5 text-white fill-white" />
                     </span>
                   )}
                   <button
                     type="button"
                     onClick={(e) => { e.stopPropagation(); setPhotoMenu(photo); }}
-                    className="absolute top-1.5 right-1.5 w-8 h-8 rounded-full bg-black/55 backdrop-blur-sm flex items-center justify-center text-white hover:bg-black/75 transition-colors"
+                    className="absolute top-1.5 right-1.5 w-8 h-8 rounded-full bg-black/55 flex items-center justify-center text-white hover:bg-black/75 transition-colors"
                     aria-label="Opções da foto"
                   >
                     <MoreHorizontal className="w-4 h-4" />
                   </button>
                   {photo.caption && (
-                    <div className="absolute bottom-0 inset-x-0 p-1.5 bg-black/65 backdrop-blur-sm">
-                      <p className="text-[10px] text-white/90 line-clamp-2 leading-tight">{photo.caption}</p>
+                    <div className="absolute bottom-0 inset-x-0 p-1.5 bg-black/65">
+                      <p className="text-[11px] text-white/90 line-clamp-2 leading-tight">{photo.caption}</p>
                     </div>
                   )}
                 </div>
@@ -660,47 +727,54 @@ export default function ProfilePage({ section = 'profile' }) {
               <label
                 key={`empty-${index}`}
                 onDragOver={handleDragOver}
-                className="relative aspect-[4/5] rounded-xl border-2 border-dashed border-line/25 bg-fg/[0.03] hover:bg-purple-500/5 hover:border-purple-400/50 flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors"
+                className="relative aspect-[4/5] rounded-field border-2 border-dashed border-line/20 hover:bg-fg/[0.03] hover:border-line/40 flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors"
               >
                 {isUploadingPhoto ? <Loader2 className="w-5 h-5 text-gray-500 animate-spin" /> : (
                   <>
-                    <Plus className="w-5 h-5 text-purple-400" />
-                    {index === photosCount && <span className="text-[11px] text-gray-500">Adicionar</span>}
+                    <Plus className="w-5 h-5 text-act-400" />
+                    {index === photosCount && <span className="text-xs text-gray-400">Adicionar</span>}
                   </>
                 )}
-                <input type="file" accept="image/*" className="hidden" onChange={handlePhotoUpload} disabled={isUploadingPhoto} />
+                <input type="file" accept="image/*" className="sr-only" onChange={handlePhotoUpload} disabled={isUploadingPhoto} />
               </label>
             );
           })}
         </div>
-        <p className="text-xs text-gray-500 mt-3 hidden md:block">No computador, dá para arrastar as fotos para mudar a ordem.</p>
+        <p className="text-xs text-gray-400 mt-3 hidden md:block">No computador, dá para arrastar as fotos para mudar a ordem.</p>
       </SectionCard>
 
-      {/* Perguntas */}
-      <SectionCard icon={MessageSquareQuote} tone="pink" title="Perguntas" subtitle={`${promptsCount} de 3 · puxam assunto no match`}>
+      {/* Respostas */}
+      <SectionCard title="Suas respostas" subtitle={<><span className="tabular-nums">{promptsCount} de 3</span> · puxam assunto no match</>}>
         <div className="space-y-3">
-          {(profile?.prompts || []).map(prompt => (
-            <div
-              key={prompt.id}
-              className="bg-surface-2 border border-line/15 rounded-xl p-4 pr-12 relative cursor-pointer hover:border-purple-500/40 transition-colors"
-              onClick={() => { setPromptData({ id: prompt.id, question: prompt.question, answer: prompt.answer }); setShowPromptModal(true); }}
-            >
-              <button
-                onClick={(e) => { e.stopPropagation(); if (window.confirm('Excluir esta resposta?')) handleDeletePrompt(prompt.id); }}
-                className="absolute top-2.5 right-2.5 p-1.5 rounded-full text-gray-500 hover:text-red-400 hover:bg-red-500/10"
-                title="Excluir" aria-label="Excluir resposta"
+          {(profile?.prompts || []).map(prompt => {
+            const edit = () => { setPromptData({ id: prompt.id, question: prompt.question, answer: prompt.answer }); setShowPromptModal(true); };
+            return (
+              <div
+                key={prompt.id}
+                role="button"
+                tabIndex={0}
+                className="bg-surface-2 border border-line/10 rounded-field p-4 pr-12 relative cursor-pointer hover:border-line/30 transition-colors"
+                onClick={edit}
+                onKeyDown={(e) => { if (e.key === 'Enter') edit(); }}
               >
-                <Trash2 className="w-4 h-4" />
-              </button>
-              <div className="text-xs font-semibold text-purple-400 mb-1">{prompt.question}</div>
-              <div className="text-sm text-gray-200">{prompt.answer}</div>
-            </div>
-          ))}
+                <button
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); if (window.confirm('Excluir esta resposta?')) handleDeletePrompt(prompt.id); }}
+                  className="absolute top-2.5 right-2.5 p-1.5 rounded-full text-gray-500 hover:text-red-400 hover:bg-red-500/10"
+                  title="Excluir" aria-label="Excluir resposta"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+                <p className="text-sm font-semibold text-gray-400 mb-1">{prompt.question}</p>
+                <p className="font-heading text-lg leading-snug text-gray-100">{prompt.answer}</p>
+              </div>
+            );
+          })}
           {promptsCount < 3 && (
             <button
               type="button"
               onClick={openNewPrompt}
-              className="w-full flex items-center justify-center gap-2 p-4 rounded-xl border-2 border-dashed border-line/25 text-sm font-medium text-purple-400 hover:bg-purple-500/5 hover:border-purple-400/50 transition-colors"
+              className="w-full flex items-center justify-center gap-2 p-4 rounded-field border-2 border-dashed border-line/20 text-sm font-semibold text-act-400 hover:bg-fg/[0.03] hover:border-line/40 transition-colors"
             >
               <Plus className="w-4 h-4" /> Escolher uma pergunta
             </button>
@@ -711,66 +785,76 @@ export default function ProfilePage({ section = 'profile' }) {
       {/* Informações */}
       <SectionCard
         id="profile-info"
-        icon={User}
         title="Informações"
         subtitle="Aparecem no seu perfil"
-        action={!isEditingInfo && <SectionAction icon={Pencil} onClick={() => setIsEditingInfo(true)}>Editar</SectionAction>}
+        action={!isEditingInfo && <SectionAction icon={Pencil} onClick={() => startEditInfo()}>Editar</SectionAction>}
         bodyClassName="space-y-5"
       >
-        {field('Nome', text('display_name'), profile?.display_name)}
+        {isEditingInfo && errorBox}
         <div>
-          <label className="block text-xs font-medium text-gray-500 uppercase tracking-wider mb-1.5">Bio</label>
+          <span className={labelClass}>Nome</span>
           {isEditingInfo
-            ? <textarea name="bio" value={formData.bio} onChange={handleChange} className="input-field text-sm resize-none h-24" maxLength={500} />
-            : (profile?.bio ? <p className="text-gray-200 text-sm whitespace-pre-wrap">{profile.bio}</p> : shown(null, 'Escrever uma bio'))}
+            ? <input type="text" name="display_name" value={formData.display_name ?? ''} onChange={handleChange} aria-label="Nome" maxLength={50} className="input-field text-lg font-heading" />
+            : <p className="font-heading text-lg text-gray-100">{profile?.display_name}</p>}
+        </div>
+        <div>
+          <span className={labelClass}>Bio</span>
+          {isEditingInfo
+            ? <textarea name="bio" value={formData.bio ?? ''} onChange={handleChange} aria-label="Bio" className="input-field text-base resize-none h-24" maxLength={500} />
+            : (profile?.bio ? <p className="text-gray-100 text-[15px] whitespace-pre-wrap">{profile.bio}</p> : shown(null, 'Escrever uma bio', 'bio'))}
         </div>
         <div className="grid grid-cols-2 gap-4">
           {field('Gênero', (
-            <select name="gender" value={formData.gender} onChange={handleChange} className="input-field text-sm">
+            <select name="gender" value={formData.gender ?? ''} onChange={handleChange} aria-label="Gênero" className="input-field text-base">
               <option value="">Selecione</option><option value="M">Masculino</option><option value="F">Feminino</option>
             </select>
-          ), genderLabels[profile?.gender])}
+          ), genderLabels[profile?.gender], 'gender')}
           {field('Interesse em', (
-            <select name="looking_for" value={formData.looking_for} onChange={handleChange} className="input-field text-sm">
+            <select name="looking_for" value={formData.looking_for ?? ''} onChange={handleChange} aria-label="Interesse em" className="input-field text-base">
               <option value="">Selecione</option><option value="M">Homens</option><option value="F">Mulheres</option><option value="A">Todos</option>
             </select>
-          ), lookingForLabels[profile?.looking_for])}
+          ), lookingForLabels[profile?.looking_for], 'looking_for')}
         </div>
         <div className="grid grid-cols-2 gap-4">
           {field('Altura (cm)', (
             <>
-              <input type="number" name="height_cm" value={formData.height_cm} onChange={handleChange} className={`input-field text-sm ${isHeightError ? 'border-red-500' : ''}`} />
-              {isHeightError && <p className="text-red-500 text-xs mt-1">Inválido (100 a 250 cm).</p>}
+              <input type="number" inputMode="numeric" name="height_cm" value={formData.height_cm ?? ''} onChange={handleChange} aria-label="Altura em centímetros" className={`input-field text-base tabular-nums ${isHeightError ? '!border-red-500' : ''}`} />
+              {isHeightError && <p className="text-red-400 text-xs mt-1">Use de 100 a 250 cm.</p>}
             </>
-          ), profile?.height_cm ? `${profile.height_cm} cm` : null)}
-          {field('Filhos', select('children', childrenOptions), getChoiceLabel(childrenOptions, profile?.children))}
+          ), profile?.height_cm ? <span className="tabular-nums">{profile.height_cm} cm</span> : null, 'height_cm')}
+          {field('Filhos', select('children', childrenOptions, 'Filhos'), getChoiceLabel(childrenOptions, profile?.children), 'children')}
         </div>
         <div className="grid grid-cols-2 gap-4">
-          {field('Religião', select('religion', religionOptions), getChoiceLabel(religionOptions, profile?.religion))}
-          {field('Política', select('politics', politicsOptions), getChoiceLabel(politicsOptions, profile?.politics))}
+          {field('Religião', select('religion', religionOptions, 'Religião'), getChoiceLabel(religionOptions, profile?.religion), 'religion')}
+          {field('Política', select('politics', politicsOptions, 'Política'), getChoiceLabel(politicsOptions, profile?.politics), 'politics')}
         </div>
         <div className="grid grid-cols-2 gap-4">
-          {field('Escolaridade', select('education', educationOptions), getChoiceLabel(educationOptions, profile?.education))}
-          {field('Universidade', text('university'), profile?.university)}
+          {field('Escolaridade', select('education', educationOptions, 'Escolaridade'), getChoiceLabel(educationOptions, profile?.education), 'education')}
+          {field('Faculdade', text('university', 'Faculdade'), profile?.university, 'university')}
         </div>
         <div className="grid grid-cols-2 gap-4">
-          {field('Profissão', text('job_title'), profile?.job_title)}
-          {field('Empresa', text('company'), profile?.company)}
+          {field('Profissão', text('job_title', 'Profissão'), profile?.job_title, 'job_title')}
+          {field('Empresa', text('company', 'Empresa'), profile?.company, 'company')}
         </div>
         <div className="grid grid-cols-2 gap-4">
-          {field('Cidade', text('city'), profile?.city)}
-          {field('Estado', text('state'), profile?.state)}
+          {field('Cidade', text('city', 'Cidade'), profile?.city, 'city')}
+          {field('Estado', text('state', 'Estado'), profile?.state, 'state')}
         </div>
 
         {isEditingInfo && (
-          <div className="pt-1">
-            <button type="button" onClick={handleGetLocation} disabled={isLocating} className="w-full flex items-center justify-center gap-2 py-3 mb-4 rounded-xl border border-purple-500/30 text-purple-400 hover:bg-purple-500/10 text-sm font-medium transition-colors">
-              {isLocating ? <Loader2 className="w-4 h-4 animate-spin" /> : <LocateFixed className="w-4 h-4" />} Atualizar localização
-            </button>
+          <div className="pt-1 space-y-4">
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+              <button type="button" onClick={handleGetLocation} disabled={isLocating} className="inline-flex items-center gap-2 text-sm font-semibold text-act-400 hover:text-act-300 disabled:opacity-60 transition-colors">
+                {isLocating ? <Loader2 className="w-4 h-4 animate-spin" /> : <LocateFixed className="w-4 h-4" />} Usar minha localização
+              </button>
+              <button type="button" onClick={() => setShowPreviewModal(true)} className="lg:hidden inline-flex items-center gap-2 text-sm font-semibold text-gray-200 hover:text-gray-100 transition-colors">
+                <Eye className="w-4 h-4" /> Ver como fica
+              </button>
+            </div>
             <div className="flex gap-3">
-              <button type="button" onClick={handleCancelInfo} className="flex-1 btn-secondary !py-3 text-sm"><span>Cancelar</span></button>
-              <button type="button" onClick={handleSave} disabled={isSaving} className="flex-1 btn-primary !py-3 text-sm flex justify-center">
-                <span>{isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Salvar'}</span>
+              <button type="button" onClick={handleCancelInfo} className="flex-1 btn-secondary text-sm"><span>Cancelar</span></button>
+              <button type="button" onClick={handleSave} disabled={isSaving} className="flex-1 btn-primary text-sm">
+                <span>{isSaving ? <Loader2 className="w-4 h-4 animate-spin" aria-label="Salvando" /> : 'Salvar'}</span>
               </button>
             </div>
           </div>
@@ -782,13 +866,11 @@ export default function ProfilePage({ section = 'profile' }) {
   const securityRow = (icon, title, description, onClick, danger = false) => {
     const Icon = icon;
     return (
-      <button type="button" onClick={onClick} className={`w-full flex items-center gap-3 p-3 -mx-1 rounded-xl text-left transition-colors ${danger ? 'hover:bg-red-500/10' : 'hover:bg-fg/5'}`}>
-        <span className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${danger ? 'bg-red-500/10' : 'bg-purple-500/10'}`}>
-          <Icon className={`w-5 h-5 ${danger ? 'text-red-400' : 'text-purple-400'}`} />
-        </span>
+      <button type="button" onClick={onClick} className={`w-full flex items-center gap-3 px-2 py-3 -mx-2 rounded-field text-left transition-colors ${danger ? 'hover:bg-red-500/10' : 'hover:bg-fg/5'}`}>
+        <Icon className={`w-5 h-5 flex-shrink-0 ${danger ? 'text-red-400' : 'text-gray-400'}`} aria-hidden="true" />
         <span className="flex-1 min-w-0">
-          <span className={`block text-sm font-medium ${danger ? 'text-red-400' : 'text-gray-200'}`}>{title}</span>
-          <span className={`block text-xs ${danger ? 'text-red-400/70' : 'text-gray-500'}`}>{description}</span>
+          <span className={`block text-sm font-medium ${danger ? 'text-red-400' : 'text-gray-100'}`}>{title}</span>
+          <span className="block text-sm text-gray-400">{description}</span>
         </span>
         <ChevronRight className="w-4 h-4 text-gray-500 flex-shrink-0" />
       </button>
@@ -801,58 +883,56 @@ export default function ProfilePage({ section = 'profile' }) {
         <button
           type="button"
           onClick={() => navigate('/profile')}
-          className="back-button-intercept w-10 h-10 rounded-full bg-surface-2 border border-line/20 flex items-center justify-center text-gray-300 hover:text-gray-100 transition-colors"
+          className="back-button-intercept w-10 h-10 rounded-full bg-surface-2 border border-line/15 flex items-center justify-center text-gray-300 hover:text-gray-100 transition-colors"
           aria-label="Voltar para o perfil"
         >
           <ArrowLeft className="w-5 h-5" />
         </button>
-        <h1 className="text-2xl font-bold font-heading text-gray-100">Configurações</h1>
+        <h1 className="text-2xl font-semibold text-gray-100">Configurações</h1>
       </div>
 
       <SectionCard
-        icon={SlidersHorizontal}
-        tone="pink"
         title="Preferências de busca"
-        subtitle="Quem aparece no seu feed"
+        subtitle="Quem aparece no seu Explorar"
         action={!isEditingPreferences && <SectionAction icon={Pencil} onClick={() => setIsEditingPreferences(true)}>Editar</SectionAction>}
       >
-        {profileError && <div className="mb-4 p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm">{profileError}</div>}
+        {errorBox}
         <div className="space-y-6">
           <div>
             <div className="flex justify-between items-center mb-1.5">
-              <label className="block text-xs font-medium text-gray-500 uppercase tracking-wider">Distância máxima</label>
-              <span className="text-xs text-purple-400 font-medium">{isEditingPreferences ? formData.max_distance_km : profile?.max_distance_km} km</span>
+              <span className="text-sm font-semibold text-gray-400">Distância máxima</span>
+              <span className="text-sm text-gray-100 font-semibold tabular-nums">{isEditingPreferences ? formData.max_distance_km : profile?.max_distance_km} km</span>
             </div>
             {isEditingPreferences ? (
               <RangeSlider name="max_distance_km" min="2" max="150" value={formData.max_distance_km} onChange={handleChange} />
             ) : (
-              <div className="w-full bg-fg/10 rounded-full h-2 mt-2"><div className="gradient-bg h-2 rounded-full" style={{ width: `${((profile?.max_distance_km || 0) / 150) * 100}%` }} /></div>
+              <div className="w-full bg-fg/10 rounded-full h-1.5 mt-2"><div className="bg-act-500 h-1.5 rounded-full" style={{ width: `${((profile?.max_distance_km || 0) / 150) * 100}%` }} /></div>
             )}
           </div>
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium text-gray-500 uppercase tracking-wider mb-1.5">Idade mínima</label>
-              {isEditingPreferences ? <input type="number" name="min_age_preference" min="18" max="99" value={formData.min_age_preference} onChange={handleChange} className="input-field text-sm" /> : <p className="text-gray-100 text-sm">{profile?.min_age_preference || '18'} anos</p>}
+              <span className={labelClass}>Idade mínima</span>
+              {isEditingPreferences ? <input type="number" inputMode="numeric" name="min_age_preference" min="18" max="99" value={formData.min_age_preference} onChange={handleChange} aria-label="Idade mínima" className="input-field text-base tabular-nums" /> : <p className="text-gray-100 text-[15px] tabular-nums">{profile?.min_age_preference || '18'} anos</p>}
             </div>
             <div>
-              <label className="block text-xs font-medium text-gray-500 uppercase tracking-wider mb-1.5">Idade máxima</label>
-              {isEditingPreferences ? <input type="number" name="max_age_preference" min="18" max="99" value={formData.max_age_preference} onChange={handleChange} className="input-field text-sm" /> : <p className="text-gray-100 text-sm">{profile?.max_age_preference || '99'} anos</p>}
+              <span className={labelClass}>Idade máxima</span>
+              {isEditingPreferences ? <input type="number" inputMode="numeric" name="max_age_preference" min="18" max="99" value={formData.max_age_preference} onChange={handleChange} aria-label="Idade máxima" className="input-field text-base tabular-nums" /> : <p className="text-gray-100 text-[15px] tabular-nums">{profile?.max_age_preference || '99'} anos</p>}
             </div>
           </div>
 
           <div className="pt-4 border-t border-line/10">
-            <h3 className="text-sm font-semibold text-gray-100 mb-1">Filtros avançados</h3>
-            <p className="text-xs text-gray-500 mb-4">Quem não preencheu o campo continua aparecendo. Se ninguém passar nos filtros, o feed avisa e mostra pessoas fora deles.</p>
+            <h3 className="text-sm font-semibold text-gray-100 mb-1">Mais filtros</h3>
+            <p className="text-sm text-gray-400 mb-4">Quem não preencheu o campo continua aparecendo. Se ninguém passar nos filtros, o Explorar avisa e mostra pessoas fora deles.</p>
             <div className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-gray-500 uppercase tracking-wider mb-2">Altura (cm)</label>
+                <span className={labelClass}>Altura (cm)</span>
                 {isEditingPreferences ? (
                   <div className="grid grid-cols-2 gap-4">
-                    <input type="number" name="filter_min_height" placeholder="Mínima" value={formData.filter_min_height} onChange={handleChange} className="input-field text-sm" />
-                    <input type="number" name="filter_max_height" placeholder="Máxima" value={formData.filter_max_height} onChange={handleChange} className="input-field text-sm" />
+                    <input type="number" inputMode="numeric" name="filter_min_height" placeholder="Mínima" aria-label="Altura mínima" value={formData.filter_min_height} onChange={handleChange} className="input-field text-base tabular-nums" />
+                    <input type="number" inputMode="numeric" name="filter_max_height" placeholder="Máxima" aria-label="Altura máxima" value={formData.filter_max_height} onChange={handleChange} className="input-field text-base tabular-nums" />
                   </div>
                 ) : (
-                  <p className={`text-sm ${profile?.filter_min_height || profile?.filter_max_height ? 'text-gray-100' : 'text-gray-400'}`}>
+                  <p className={`text-[15px] tabular-nums ${profile?.filter_min_height || profile?.filter_max_height ? 'text-gray-100' : 'text-gray-400'}`}>
                     {profile?.filter_min_height || profile?.filter_max_height
                       ? `${profile?.filter_min_height || '—'} a ${profile?.filter_max_height || '—'} cm`
                       : 'Sem filtro'}
@@ -860,19 +940,19 @@ export default function ProfilePage({ section = 'profile' }) {
                 )}
               </div>
               <div>
-                <label className="block text-xs font-medium text-gray-500 uppercase tracking-wider mb-2">Escolaridade</label>
+                <span className={labelClass}>Escolaridade</span>
                 <div className="flex flex-wrap gap-2">
                   {isEditingPreferences ? filterPicker('filter_education', educationOptions) : filterChips(profile?.filter_education, educationOptions)}
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-medium text-gray-500 uppercase tracking-wider mb-2">Religião</label>
+                <span className={labelClass}>Religião</span>
                 <div className="flex flex-wrap gap-2">
                   {isEditingPreferences ? filterPicker('filter_religion', religionOptions) : filterChips(profile?.filter_religion, religionOptions)}
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-medium text-gray-500 uppercase tracking-wider mb-2">Política</label>
+                <span className={labelClass}>Política</span>
                 <div className="flex flex-wrap gap-2">
                   {isEditingPreferences ? filterPicker('filter_politics', politicsOptions) : filterChips(profile?.filter_politics, politicsOptions)}
                 </div>
@@ -882,27 +962,27 @@ export default function ProfilePage({ section = 'profile' }) {
 
           {isEditingPreferences && (
             <div className="flex gap-3 pt-4 border-t border-line/10">
-              <button type="button" onClick={handleCancelPreferences} className="flex-1 btn-secondary !py-3 text-sm"><span>Cancelar</span></button>
-              <button type="button" onClick={handleSave} disabled={isSaving} className="flex-1 btn-primary !py-3 text-sm flex justify-center">
-                <span>{isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Salvar'}</span>
+              <button type="button" onClick={handleCancelPreferences} className="flex-1 btn-secondary text-sm"><span>Cancelar</span></button>
+              <button type="button" onClick={handleSave} disabled={isSaving} className="flex-1 btn-primary text-sm">
+                <span>{isSaving ? <Loader2 className="w-4 h-4 animate-spin" aria-label="Salvando" /> : 'Salvar'}</span>
               </button>
             </div>
           )}
         </div>
       </SectionCard>
 
-      <SectionCard icon={Palette} tone="sky" title="Aparência" subtitle="Tema claro ou escuro" action={<ThemeToggle />} />
+      <SectionCard title="Aparência" subtitle="Claro, escuro ou o do sistema" action={<ThemeToggle />} />
 
       <TrustCard />
       <PrivacyCard />
 
-      <SectionCard icon={Lock} tone="gray" title="Conta" subtitle="Dados de acesso" bodyClassName="space-y-1">
+      <SectionCard title="Conta" subtitle="Dados de acesso" bodyClassName="space-y-1">
         {securityRow(CalendarClock, 'Data de nascimento', 'Alterar sua idade', () => setShowDobModal(true))}
         {securityRow(Lock, 'Alterar senha', 'Os outros aparelhos são desconectados', () => setShowPasswordModal(true))}
         {securityRow(Trash2, 'Excluir conta', 'Apaga tudo, sem volta', () => setShowDeleteModal(true), true)}
       </SectionCard>
 
-      <button onClick={logout} className="w-full py-3.5 rounded-xl border border-red-500/20 text-red-400 text-sm font-medium hover:bg-red-500/10 transition-colors flex items-center justify-center gap-2">
+      <button type="button" onClick={logout} className="w-full min-h-[48px] rounded-full border border-red-500/25 text-red-400 text-sm font-semibold hover:bg-red-500/10 transition-colors flex items-center justify-center gap-2">
         <LogOut className="w-4 h-4" /> Sair
       </button>
     </div>
@@ -912,7 +992,7 @@ export default function ProfilePage({ section = 'profile' }) {
     <button
       type="button"
       onClick={() => navigate('/profile/settings')}
-      className="w-10 h-10 rounded-full bg-surface-2 border border-line/30 flex items-center justify-center text-gray-300 hover:text-purple-400 transition-colors"
+      className="w-10 h-10 rounded-full bg-surface-2 border border-line/15 flex items-center justify-center text-gray-300 hover:text-gray-100 transition-colors"
       aria-label="Configurações"
       title="Configurações"
     >
@@ -920,192 +1000,228 @@ export default function ProfilePage({ section = 'profile' }) {
     </button>
   );
 
+  const closeDelete = () => { setShowDeleteModal(false); setDeletePassword(''); };
+
   return (
-    <AppLayout headerAction={isSettings ? null : settingsButton}>
+    <AppLayout headerAction={isSettings ? null : settingsButton} width={isSettings ? 'narrow' : 'wide'}>
       <div className="px-4 sm:px-6 py-6" style={{ paddingBottom: 'calc(var(--sab) + 2.5rem)' }}>
-        <div className="max-w-lg mx-auto animate-fade-in-up">
-          {isSettings ? settingsContent : profileContent}
-        </div>
+        {isSettings ? (
+          <div className="max-w-lg mx-auto">{settingsContent}</div>
+        ) : (
+          <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-10 lg:items-start">
+            <div className="max-w-lg w-full mx-auto">{profileContent}</div>
+            {/* Computador: o cartão fica ao lado e acompanha a edição */}
+            {previewProfile && (
+              <aside className="hidden lg:block sticky top-6">
+                <LivePreview
+                  profile={previewProfile}
+                  label="Assim os outros veem você"
+                  note={isEditingInfo ? 'Atualiza enquanto você edita' : null}
+                  frameClassName="max-h-[calc(100dvh-7rem)]"
+                />
+              </aside>
+            )}
+          </div>
+        )}
       </div>
 
-      {photoMenu && (
-        <Portal><div className="back-button-intercept fixed inset-0 z-[100] bg-black/60 flex items-end sm:items-center justify-center sm:p-6 animate-fade-in" onClick={() => setPhotoMenu(null)}>
-          <div
-            className="w-full sm:max-w-sm bg-surface-2 border border-line/15 rounded-t-3xl sm:rounded-2xl p-2 animate-fade-in-up"
-            style={{ paddingBottom: 'calc(var(--sab) + 8px)' }}
-            onClick={e => e.stopPropagation()}
-            role="dialog"
-            aria-label="Opções da foto"
-          >
-            <div className="w-10 h-1 rounded-full bg-fg/20 mx-auto mt-1 mb-2 sm:hidden" />
-            <div className="flex items-center gap-3 px-3 py-2 mb-1">
-              <img src={photoMenu.image} alt="" className="w-12 h-14 rounded-lg object-cover" />
+      {/* Opções da foto */}
+      <Sheet open={!!photoMenu} onClose={() => setPhotoMenu(null)} maxWidth={420}>
+        {menuPhoto && (
+          <div className="pb-1">
+            <div className="flex items-center gap-3 py-2 mb-1">
+              <img src={menuPhoto.image} alt="" className="w-12 h-14 rounded-lg object-cover" />
               <div className="min-w-0">
-                <p className="text-sm font-semibold text-gray-100">{photoMenu.is_primary ? 'Foto principal' : 'Foto'}</p>
-                <p className="text-xs text-gray-500 truncate">{photoMenu.caption || 'Sem legenda'}</p>
+                <p className="text-sm font-semibold text-gray-100">{menuPhoto.is_primary ? 'Foto principal' : 'Foto'}</p>
+                <p className="text-sm text-gray-400 truncate">{menuPhoto.caption || 'Sem legenda'}</p>
               </div>
             </div>
-            {!photoMenu.is_primary && (
-              <MenuItem icon={Star} onClick={() => { handleMakePrimary(photoMenu); setPhotoMenu(null); }}>Usar como foto principal</MenuItem>
+            {!menuPhoto.is_primary && (
+              <MenuItem icon={Star} onClick={() => { handleMakePrimary(menuPhoto); setPhotoMenu(null); }}>Usar como foto principal</MenuItem>
             )}
-            <MenuItem icon={MessageSquareQuote} onClick={() => { setCaptionModalPhoto(photoMenu); setCaptionText(photoMenu.caption || ''); setPhotoMenu(null); }}>
-              {photoMenu.caption ? 'Editar legenda' : 'Adicionar legenda'}
+            <MenuItem icon={MessageSquareQuote} onClick={() => { setCaptionModalPhoto(menuPhoto); setCaptionText(menuPhoto.caption || ''); setPhotoMenu(null); }}>
+              {menuPhoto.caption ? 'Editar legenda' : 'Adicionar legenda'}
             </MenuItem>
-            <MenuItem icon={Trash2} danger onClick={() => { const id = photoMenu.id; setPhotoMenu(null); if (window.confirm('Excluir esta foto?')) handleDeletePhoto(id); }}>
+            <MenuItem icon={Trash2} danger onClick={() => { const id = menuPhoto.id; setPhotoMenu(null); if (window.confirm('Excluir esta foto?')) handleDeletePhoto(id); }}>
               Excluir foto
             </MenuItem>
           </div>
-        </div></Portal>
-      )}
+        )}
+      </Sheet>
 
-      {uploadPreview && (
-        <Portal><div className="back-button-intercept fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex items-center justify-center p-6" onClick={() => setUploadPreview(null)}>
-          <div className="glass-strong rounded-2xl p-6 max-w-sm w-full animate-fade-in-up" onClick={e => e.stopPropagation()}>
-            <div className="flex justify-between items-center mb-6">
-              <h3 className="text-lg font-bold font-heading">Nova foto</h3>
-              <X className="w-5 h-5 cursor-pointer text-gray-400" onClick={() => setUploadPreview(null)}/>
+      {/* Foto nova: prévia e legenda antes de enviar */}
+      <Sheet
+        open={!!uploadPreview}
+        onClose={() => setUploadPreview(null)}
+        title="Nova foto"
+        maxWidth={420}
+        footer={(
+          <button type="button" onClick={confirmUpload} disabled={isUploadingPhoto} className="w-full btn-primary">
+            {isUploadingPhoto ? <Loader2 className="w-5 h-5 animate-spin" aria-label="Enviando" /> : 'Salvar foto'}
+          </button>
+        )}
+      >
+        {pendingUpload && (
+          <div className="space-y-4">
+            <div className="relative w-full max-w-[280px] mx-auto aspect-[4/5] bg-surface-2 rounded-field overflow-hidden">
+              <img src={pendingUpload.previewUrl} className="w-full h-full object-cover" alt="Prévia da foto" />
             </div>
-            <div className="space-y-4">
-              <div className="relative w-full aspect-[4/5] bg-canvas rounded-xl overflow-hidden border border-line/20">
-                <img src={uploadPreview.previewUrl} className="w-full h-full object-cover" alt="Preview" />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-gray-500 uppercase tracking-wider mb-2">Adicionar legenda (opcional)</label>
-                <textarea placeholder="Escreva uma legenda interessante..." className="input-field w-full text-sm resize-none h-20" value={uploadPreview.caption} onChange={e => setUploadPreview({...uploadPreview, caption: e.target.value})} maxLength={150} />
-              </div>
-              <button type="button" onClick={confirmUpload} disabled={isUploadingPhoto} className="w-full btn-primary !py-3.5 flex justify-center mt-2">
-                {isUploadingPhoto ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Salvar foto'}
-              </button>
-            </div>
-          </div>
-        </div></Portal>
-      )}
-
-      {showPasswordModal && (
-        <Portal><div className="back-button-intercept fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-6" onClick={() => setShowPasswordModal(false)}>
-          <div className="glass-strong rounded-2xl p-6 max-w-sm w-full" onClick={e => e.stopPropagation()}>
-            <div className="flex justify-between items-center mb-6"><h3 className="text-lg font-bold">Alterar senha</h3><X className="w-5 h-5 cursor-pointer text-gray-400" onClick={() => setShowPasswordModal(false)}/></div>
-            <form onSubmit={handleChangePassword} className="space-y-4">
-              <input type="password" placeholder="Senha atual" required className="input-field w-full text-sm" value={passwordData.current_password} onChange={e => setPasswordData({...passwordData, current_password: e.target.value})} />
-              <input type="password" placeholder="Nova senha" required autoComplete="new-password" className="input-field w-full text-sm" value={passwordData.new_password} onChange={e => setPasswordData({...passwordData, new_password: e.target.value})} />
-              <p className="text-xs text-gray-500">Ao trocar a senha, os outros aparelhos são desconectados.</p>
-              <button type="submit" disabled={isChangingPassword} className="w-full btn-primary !py-3 flex justify-center">{isChangingPassword ? <Loader2 className="w-5 h-5 animate-spin"/> : 'Confirmar'}</button>
-            </form>
-          </div>
-        </div></Portal>
-      )}
-
-      {showDeleteModal && (
-        <Portal><div className="back-button-intercept fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-6" onClick={() => { setShowDeleteModal(false); setDeletePassword(''); }}>
-          <div className="glass-strong border border-red-500/20 rounded-2xl p-6 max-w-sm w-full" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center gap-3 mb-4"><div className="w-10 h-10 rounded-full bg-red-500/20 flex items-center justify-center"><AlertTriangle className="w-5 h-5 text-red-500" /></div><h3 className="text-lg font-bold text-red-400">Excluir conta?</h3></div>
-            <p className="text-gray-300 text-sm mb-4">Esta ação é <strong>permanente e irreversível</strong>. Seu perfil, fotos, match e conversas serão apagados.</p>
-            <form onSubmit={handleDeleteAccount}>
-              <input
-                type="password"
-                placeholder="Digite sua senha para confirmar"
-                className="input-field w-full text-sm mb-4"
-                value={deletePassword}
-                onChange={(e) => setDeletePassword(e.target.value)}
-                autoComplete="current-password"
-                required
+            <div>
+              <label htmlFor="upload-caption" className={labelClass}>Legenda (opcional)</label>
+              <textarea
+                id="upload-caption"
+                placeholder="Escreva uma legenda..."
+                className="input-field w-full text-base resize-none h-20"
+                value={pendingUpload.caption}
+                onChange={e => uploadPreview && setUploadPreview({ ...uploadPreview, caption: e.target.value })}
+                maxLength={150}
               />
-              <div className="flex gap-3">
-                <button type="button" onClick={() => { setShowDeleteModal(false); setDeletePassword(''); }} className="btn-secondary flex-1 !py-3">Cancelar</button>
-                <button type="submit" disabled={isDeleting || !deletePassword} className="flex-1 py-3 rounded-full bg-red-600 text-white font-semibold hover:bg-red-500 transition-colors flex justify-center disabled:opacity-50">{isDeleting ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Excluir'}</button>
-              </div>
-            </form>
+            </div>
           </div>
-        </div></Portal>
-      )}
+        )}
+      </Sheet>
 
-      {showPreviewModal && (
+      <Sheet
+        open={showPasswordModal}
+        onClose={() => setShowPasswordModal(false)}
+        title="Alterar senha"
+        maxWidth={420}
+        footer={(
+          <button type="submit" form="change-password-form" disabled={isChangingPassword} className="w-full btn-primary">
+            {isChangingPassword ? <Loader2 className="w-5 h-5 animate-spin" aria-label="Salvando" /> : 'Confirmar'}
+          </button>
+        )}
+      >
+        <form id="change-password-form" onSubmit={handleChangePassword} className="space-y-4 pb-1">
+          <input type="password" placeholder="Senha atual" aria-label="Senha atual" required autoComplete="current-password" className="input-field w-full text-base" value={passwordData.current_password} onChange={e => setPasswordData({ ...passwordData, current_password: e.target.value })} />
+          <input type="password" placeholder="Nova senha" aria-label="Nova senha" required autoComplete="new-password" className="input-field w-full text-base" value={passwordData.new_password} onChange={e => setPasswordData({ ...passwordData, new_password: e.target.value })} />
+          <p className="text-sm text-gray-400">Ao trocar a senha, os outros aparelhos são desconectados.</p>
+        </form>
+      </Sheet>
+
+      <Sheet
+        open={showDeleteModal}
+        onClose={closeDelete}
+        title="Excluir conta?"
+        maxWidth={420}
+        footer={(
+          <div className="flex gap-3">
+            <button type="button" onClick={closeDelete} className="btn-secondary flex-1"><span>Cancelar</span></button>
+            <button type="submit" form="delete-account-form" disabled={isDeleting || !deletePassword} className="flex-1 min-h-[48px] rounded-full bg-red-600 text-white font-semibold hover:bg-red-500 transition-colors flex items-center justify-center disabled:opacity-50">
+              {isDeleting ? <Loader2 className="w-5 h-5 animate-spin" aria-label="Excluindo" /> : 'Excluir'}
+            </button>
+          </div>
+        )}
+      >
+        <p className="text-gray-300 text-sm mb-4">Esta ação é <strong>permanente</strong>. Seu perfil, fotos, match e conversas serão apagados.</p>
+        <form id="delete-account-form" onSubmit={handleDeleteAccount} className="pb-1">
+          <input
+            type="password"
+            placeholder="Digite sua senha para confirmar"
+            aria-label="Senha"
+            className="input-field w-full text-base"
+            value={deletePassword}
+            onChange={(e) => setDeletePassword(e.target.value)}
+            autoComplete="current-password"
+            required
+          />
+        </form>
+      </Sheet>
+
+      {showPreviewModal && previewProfile && (
         <ProfilePreviewModal
-          profile={{ ...profile, age: ageFromDob(user?.date_of_birth), is_verified: user?.is_verified }}
+          profile={previewProfile}
           onClose={() => setShowPreviewModal(false)}
           title="Assim os outros veem você"
         />
       )}
 
-      {captionModalPhoto && (
-        <Portal><div className="back-button-intercept fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-6" onClick={() => setCaptionModalPhoto(null)}>
-          <div className="glass-strong rounded-2xl p-6 max-w-sm w-full" onClick={e => e.stopPropagation()}>
-            <div className="flex justify-between items-center mb-6"><h3 className="text-lg font-bold">Legenda da foto</h3><X className="w-5 h-5 cursor-pointer text-gray-400" onClick={() => setCaptionModalPhoto(null)}/></div>
-            <form onSubmit={handleSaveCaption} className="space-y-4">
-              <textarea placeholder="Escreva uma legenda..." className="input-field w-full text-sm resize-none h-20" value={captionText} onChange={e => setCaptionText(e.target.value)} maxLength={150} />
-              <button type="submit" className="w-full btn-primary !py-3 flex justify-center">Salvar</button>
-            </form>
-          </div>
-        </div></Portal>
-      )}
+      <Sheet
+        open={!!captionModalPhoto}
+        onClose={() => setCaptionModalPhoto(null)}
+        title="Legenda da foto"
+        maxWidth={420}
+        footer={<button type="submit" form="caption-form" className="w-full btn-primary">Salvar</button>}
+      >
+        <form id="caption-form" onSubmit={handleSaveCaption} className="pb-1">
+          <textarea placeholder="Escreva uma legenda..." aria-label="Legenda" className="input-field w-full text-base resize-none h-24" value={captionText} onChange={e => setCaptionText(e.target.value)} maxLength={150} />
+        </form>
+      </Sheet>
 
-      {showPromptModal && (
-        <Portal><div className="back-button-intercept fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-6" onClick={() => setShowPromptModal(false)}>
-          <div className="bg-canvas border border-line/20 rounded-2xl p-6 max-w-md w-full max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
-            <div className="flex justify-between items-center mb-6"><h3 className="text-lg font-bold font-heading">{promptData.id ? 'Editar resposta' : 'Escolher uma pergunta'}</h3><X className="w-5 h-5 cursor-pointer text-gray-400" onClick={() => setShowPromptModal(false)}/></div>
-            <form onSubmit={handleSavePrompt} className="space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-300 mb-2">Pergunta</label>
-                <select 
-                  className="input-field w-full text-sm" 
-                  value={promptData.question} 
-                  onChange={e => setPromptData({...promptData, question: e.target.value})} 
-                  required
-                >
-                  <option value="">Selecione uma pergunta</option>
-                  {PROMPTS_LIST.map((q, idx) => (
-                    <option key={idx} value={q}>{q}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-300 mb-2">Resposta</label>
-                <textarea 
-                  placeholder="Sua resposta..." 
-                  className="input-field w-full text-sm resize-none h-24" 
-                  value={promptData.answer} 
-                  onChange={e => setPromptData({...promptData, answer: e.target.value})} 
-                  maxLength={500} 
-                  required 
-                />
-              </div>
-              <button type="submit" className="w-full btn-primary !py-3 flex justify-center">Salvar</button>
-            </form>
+      <Sheet
+        open={showPromptModal}
+        onClose={() => setShowPromptModal(false)}
+        title={promptData.id ? 'Editar resposta' : 'Escolher uma pergunta'}
+        maxWidth={480}
+        footer={<button type="submit" form="prompt-form" disabled={!promptData.question || !promptData.answer} className="w-full btn-primary disabled:opacity-40">Salvar</button>}
+      >
+        <form id="prompt-form" onSubmit={handleSavePrompt} className="space-y-4 pb-1">
+          <div>
+            <label htmlFor="prompt-question" className={labelClass}>Pergunta</label>
+            <select
+              id="prompt-question"
+              className="input-field w-full text-base"
+              value={promptData.question}
+              onChange={e => setPromptData({ ...promptData, question: e.target.value })}
+              required
+            >
+              <option value="">Selecione uma pergunta</option>
+              {PROMPTS_LIST.map((q) => (
+                <option key={q} value={q}>{q}</option>
+              ))}
+            </select>
           </div>
-        </div></Portal>
-      )}
+          <div>
+            <label htmlFor="prompt-answer" className={labelClass}>Resposta</label>
+            <textarea
+              id="prompt-answer"
+              placeholder="Sua resposta..."
+              className="input-field w-full font-heading text-lg leading-snug resize-none h-28"
+              value={promptData.answer}
+              onChange={e => setPromptData({ ...promptData, answer: e.target.value })}
+              maxLength={500}
+              required
+            />
+          </div>
+        </form>
+      </Sheet>
 
-      {showDobModal && (
-        <Portal><div className="back-button-intercept fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-6" onClick={() => setShowDobModal(false)}>
-          <div className="glass-strong rounded-2xl p-6 max-w-sm w-full" onClick={e => e.stopPropagation()}>
-            <div className="flex justify-between items-center mb-6"><h3 className="text-lg font-bold">Data de nascimento</h3><X className="w-5 h-5 cursor-pointer text-gray-400" onClick={() => setShowDobModal(false)}/></div>
-            {dobCooldown ? (
-              <div className="text-center">
-                <div className="w-12 h-12 rounded-full bg-orange-500/10 flex items-center justify-center mx-auto mb-4">
-                  <CalendarClock className="w-6 h-6 text-orange-400" />
-                </div>
-                <p className="text-sm text-gray-300 mb-2">Você alterou sua data de nascimento recentemente.</p>
-                <p className="text-sm font-bold text-orange-400">Só poderá alterar novamente a partir de {dobCooldown.toLocaleDateString()}.</p>
-                <button onClick={() => setShowDobModal(false)} className="w-full btn-secondary mt-6 !py-3">Voltar</button>
-              </div>
-            ) : (
-              <form onSubmit={handleSaveDob} className="space-y-4">
-                <p className="text-xs text-gray-400 mb-4">Atenção: Por questões de segurança, você só poderá alterar sua data de nascimento 1 vez a cada 3 meses.</p>
-                <input 
-                  type="date" 
-                  required 
-                  className="input-field w-full text-sm" 
-                  value={dobText} 
-                  onChange={e => setDobText(e.target.value)} 
-                  min={new Date(new Date().setFullYear(new Date().getFullYear() - 99)).toISOString().split('T')[0]}
-                  max={new Date(new Date().setFullYear(new Date().getFullYear() - 18)).toISOString().split('T')[0]}
-                />
-                <button type="submit" disabled={isChangingDob} className="w-full btn-primary !py-3 flex justify-center">{isChangingDob ? <Loader2 className="w-5 h-5 animate-spin"/> : 'Confirmar'}</button>
-              </form>
-            )}
+      <Sheet
+        open={showDobModal}
+        onClose={() => setShowDobModal(false)}
+        title="Data de nascimento"
+        maxWidth={420}
+        footer={dobCooldown
+          ? <button type="button" onClick={() => setShowDobModal(false)} className="w-full btn-secondary"><span>Voltar</span></button>
+          : (
+            <button type="submit" form="dob-form" disabled={isChangingDob} className="w-full btn-primary">
+              {isChangingDob ? <Loader2 className="w-5 h-5 animate-spin" aria-label="Salvando" /> : 'Confirmar'}
+            </button>
+          )}
+      >
+        {dobCooldown ? (
+          <div className="pb-1">
+            <p className="text-sm text-gray-300 mb-2">Você alterou sua data de nascimento recentemente.</p>
+            <p className="text-sm font-semibold text-gray-100">
+              Dá para alterar de novo a partir de <span className="tabular-nums">{dobCooldown.toLocaleDateString('pt-BR')}</span>.
+            </p>
           </div>
-        </div></Portal>
-      )}
+        ) : (
+          <form id="dob-form" onSubmit={handleSaveDob} className="space-y-4 pb-1">
+            <p className="text-sm text-gray-400">Por segurança, a data de nascimento só pode ser alterada uma vez a cada 3 meses.</p>
+            <input
+              type="date"
+              required
+              aria-label="Data de nascimento"
+              className="input-field w-full text-base tabular-nums"
+              value={dobText}
+              onChange={e => setDobText(e.target.value)}
+              min={new Date(new Date().setFullYear(new Date().getFullYear() - 99)).toISOString().split('T')[0]}
+              max={new Date(new Date().setFullYear(new Date().getFullYear() - 18)).toISOString().split('T')[0]}
+            />
+          </form>
+        )}
+      </Sheet>
     </AppLayout>
   );
 }
@@ -1115,7 +1231,7 @@ function MenuItem({ icon: Icon, danger = false, children, onClick }) {
     <button
       type="button"
       onClick={onClick}
-      className={`w-full flex items-center gap-3 px-3 py-3.5 rounded-xl text-left text-sm font-medium transition-colors ${danger ? 'text-red-400 hover:bg-red-500/10' : 'text-gray-200 hover:bg-fg/5'}`}
+      className={`w-full flex items-center gap-3 px-3 py-3.5 rounded-field text-left text-sm font-medium transition-colors ${danger ? 'text-red-400 hover:bg-red-500/10' : 'text-gray-200 hover:bg-fg/5'}`}
     >
       <Icon className="w-5 h-5 flex-shrink-0" /> {children}
     </button>

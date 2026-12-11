@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
-import { MapPin, Loader2, LocateFixed, ChevronDown, ChevronUp } from 'lucide-react';
+import { Loader2, LocateFixed, ChevronDown } from 'lucide-react';
 import { reverseGeocode, forwardGeocode } from '../../services/geocoding';
 import { educationOptions, religionOptions, politicsOptions } from '../../data/choices';
 import { useToast } from '../../contexts/ToastContext';
 import RangeSlider from '../RangeSlider';
+import { Label, chipClass } from './fields';
 import { Geolocation } from '@capacitor/geolocation';
 import { Capacitor } from '@capacitor/core';
 
@@ -128,197 +129,165 @@ export default function StepFilters({ formData, setFormData }) {
     }
   };
 
-  return (
-    <div className="space-y-6 animate-fade-in pb-10">
-      <div className="text-center mb-6">
-        <h2 className="text-2xl font-bold font-heading mb-2">Seus Filtros</h2>
-        <p className="text-gray-400 text-sm">Quem você quer conhecer?</p>
-      </div>
+  const chips = (name, options) => (
+    <div className="flex flex-wrap gap-2">
+      {options.filter(opt => opt.value !== 'prefer_not_to_say').map(opt => {
+        const selected = (formData[name] || []).includes(opt.value);
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            aria-pressed={selected}
+            onClick={() => handleMultiSelect(name, opt.value)}
+            className={chipClass(selected)}
+          >
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
+  );
 
-      <div className="card p-5 space-y-5">
-        <h3 className="font-semibold text-purple-300">Localização <span className="text-red-400">*</span></h3>
-        
-        <div className="grid grid-cols-2 gap-4">
+  return (
+    <div className="space-y-5">
+      <section className="bg-surface border border-line/10 rounded-sheet p-5 space-y-4">
+        <h2 className="font-semibold text-gray-100">Onde você está</h2>
+
+        <div className="grid grid-cols-[minmax(7.5rem,0.9fr)_minmax(0,1.4fr)] gap-3">
           <div>
-            <label className="block text-xs font-medium text-gray-500 uppercase mb-1.5">Estado</label>
+            <Label htmlFor="ob-state">Estado</Label>
             <select
+              id="ob-state"
               name="state"
               value={formData.state}
               onChange={handleStateChange}
-              className="input-field text-sm appearance-none"
-              required
+              className="input-field text-base !py-3"
             >
               <option value="" disabled>Selecione</option>
-              {states.map(s => <option key={s.id} value={s.sigla}>{s.nome} ({s.sigla})</option>)}
+              {states.map(s => <option key={s.id} value={s.sigla}>{s.nome}</option>)}
               {formData.state && !states.find(s => s.sigla === formData.state) && (
                 <option value={formData.state}>{formData.state}</option>
               )}
             </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-gray-500 uppercase mb-1.5">Cidade</label>
-            <div className="relative">
-              <MapPin className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500 pointer-events-none" />
-              <input
-                type="text"
-                list="cities-datalist"
-                name="city"
-                value={formData.city || ''}
-                onChange={handleCityChange}
-                placeholder={formData.state ? "Digite o nome da cidade" : "Selecione o estado primeiro"}
-                className="input-field !pl-10 text-sm"
-                disabled={!formData.state}
-                required
-                autoComplete="off"
-              />
-              <datalist id="cities-datalist">
-                {cities.map(c => <option key={c.id} value={c.nome} />)}
-              </datalist>
-            </div>
+            <Label htmlFor="ob-city">Cidade</Label>
+            <input
+              id="ob-city"
+              type="text"
+              list="cities-datalist"
+              name="city"
+              value={formData.city || ''}
+              onChange={handleCityChange}
+              placeholder={formData.state ? 'Nome da cidade' : 'Escolha o estado'}
+              className="input-field text-base !py-3"
+              disabled={!formData.state}
+              autoComplete="off"
+            />
+            <datalist id="cities-datalist">
+              {cities.map(c => <option key={c.id} value={c.nome} />)}
+            </datalist>
           </div>
         </div>
 
-        <button 
-          type="button" 
-          onClick={handleGetLocation} 
+        <button
+          type="button"
+          onClick={handleGetLocation}
           disabled={isLocating}
-          className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl border border-purple-500/30 text-purple-400 hover:bg-purple-500/10 text-sm transition-colors"
+          className="inline-flex items-center gap-2 text-sm font-semibold text-act-400 hover:text-act-300 disabled:opacity-60 transition-colors"
         >
           {isLocating ? <Loader2 className="w-4 h-4 animate-spin" /> : <LocateFixed className="w-4 h-4" />}
-          Preencher com minha localização (GPS)
+          Usar minha localização
         </button>
-      </div>
+      </section>
 
-      <div className="card p-5 space-y-5">
-        <h3 className="font-semibold text-purple-300">Básico (Estrito)</h3>
-        
+      <section className="bg-surface border border-line/10 rounded-sheet p-5 space-y-5">
+        <h2 className="font-semibold text-gray-100">Distância e idade</h2>
+
         <div>
           <div className="flex justify-between items-center mb-2">
-            <label className="block text-sm font-medium text-gray-400">Distância Máxima</label>
-            <span className="text-sm text-purple-400 font-medium">{formData.max_distance_km} km</span>
+            <span className="text-sm font-semibold text-gray-400">Distância máxima</span>
+            <span className="text-sm text-gray-100 font-semibold tabular-nums">{formData.max_distance_km} km</span>
           </div>
-          <RangeSlider 
-            name="max_distance_km" 
-            min="2" max="150" 
-            value={formData.max_distance_km || 50} 
-            onChange={handleChange} 
+          <RangeSlider
+            name="max_distance_km"
+            min="2" max="150"
+            value={formData.max_distance_km || 50}
+            onChange={handleChange}
           />
         </div>
 
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-sm font-medium text-gray-400 mb-2">Idade Mínima</label>
-            <input 
-              type="number" 
-              name="min_age_preference" 
-              value={formData.min_age_preference || ''} 
-              onChange={handleChange} 
-              className={`input-field text-sm ${isMinAgeError ? 'border-red-500' : ''}`}
+            <Label htmlFor="ob-min-age">Idade mínima</Label>
+            <input
+              id="ob-min-age"
+              type="number"
+              inputMode="numeric"
+              name="min_age_preference"
+              value={formData.min_age_preference || ''}
+              onChange={handleChange}
+              className={`input-field text-base !py-3 tabular-nums ${isMinAgeError ? '!border-red-500' : ''}`}
             />
-            {isMinAgeError && <p className="text-red-500 text-xs mt-1">Idade inválida (18 a 99).</p>}
+            {isMinAgeError && <p className="text-red-400 text-xs mt-1">Use de 18 a 99.</p>}
           </div>
           <div>
-            <label className="block text-sm font-medium text-gray-400 mb-2">Idade Máxima</label>
-            <input 
-              type="number" 
-              name="max_age_preference" 
-              value={formData.max_age_preference || ''} 
-              onChange={handleChange} 
-              className={`input-field text-sm ${isMaxAgeError ? 'border-red-500' : ''}`}
+            <Label htmlFor="ob-max-age">Idade máxima</Label>
+            <input
+              id="ob-max-age"
+              type="number"
+              inputMode="numeric"
+              name="max_age_preference"
+              value={formData.max_age_preference || ''}
+              onChange={handleChange}
+              className={`input-field text-base !py-3 tabular-nums ${isMaxAgeError ? '!border-red-500' : ''}`}
             />
-            {isMaxAgeError && <p className="text-red-500 text-xs mt-1">Idade inválida (18 a 99).</p>}
+            {isMaxAgeError && <p className="text-red-400 text-xs mt-1">Use de 18 a 99.</p>}
           </div>
         </div>
-      </div>
+      </section>
 
-      <div className="card p-0 overflow-hidden">
-        <button 
+      <section className="bg-surface border border-line/10 rounded-sheet overflow-hidden">
+        <button
           type="button"
+          aria-expanded={showAdvanced}
           onClick={() => setShowAdvanced(!showAdvanced)}
-          className="w-full p-5 flex items-center justify-between text-left hover:bg-surface-2 transition-colors"
+          className="w-full p-5 flex items-center justify-between gap-3 text-left hover:bg-fg/[0.03] transition-colors"
         >
-          <div>
-            <h3 className="font-semibold text-purple-300">Filtros Avançados (Sugestivos)</h3>
-            <p className="text-xs text-gray-500 mt-1">Daremos preferência para quem se encaixar aqui.</p>
-          </div>
-          {showAdvanced ? <ChevronUp className="w-5 h-5 text-gray-400" /> : <ChevronDown className="w-5 h-5 text-gray-400" />}
+          <span>
+            <span className="block font-semibold text-gray-100">Mais filtros</span>
+            <span className="block text-sm text-gray-400 mt-0.5">Opcional. Quem combinar aparece primeiro.</span>
+          </span>
+          <ChevronDown className={`w-5 h-5 text-gray-400 flex-shrink-0 transition-transform ${showAdvanced ? 'rotate-180' : ''}`} />
         </button>
 
         {showAdvanced && (
-          <div className="p-5 border-t border-[rgba(139,92,246,0.15)] space-y-6 bg-surface/50">
-            
+          <div className="px-5 pb-5 pt-1 space-y-6">
             <div>
-              <label className="block text-sm font-medium text-gray-400 mb-3">Altura (cm)</label>
-              <div className="grid grid-cols-2 gap-4">
-                <input type="number" name="filter_min_height" placeholder="Mínima" value={formData.filter_min_height || ''} onChange={handleChange} className="input-field text-sm" />
-                <input type="number" name="filter_max_height" placeholder="Máxima" value={formData.filter_max_height || ''} onChange={handleChange} className="input-field text-sm" />
+              <span className="block text-sm font-semibold text-gray-400 mb-2">Altura (cm)</span>
+              <div className="grid grid-cols-2 gap-3">
+                <input type="number" inputMode="numeric" name="filter_min_height" placeholder="Mínima" aria-label="Altura mínima" value={formData.filter_min_height || ''} onChange={handleChange} className="input-field text-base !py-3 tabular-nums" />
+                <input type="number" inputMode="numeric" name="filter_max_height" placeholder="Máxima" aria-label="Altura máxima" value={formData.filter_max_height || ''} onChange={handleChange} className="input-field text-base !py-3 tabular-nums" />
               </div>
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-400 mb-3">Escolaridade (Selecione vários)</label>
-              <div className="flex flex-wrap gap-2">
-                {educationOptions.filter(opt => opt.value !== 'prefer_not_to_say').map(opt => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => handleMultiSelect('filter_education', opt.value)}
-                    className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${
-                      (formData.filter_education || []).includes(opt.value)
-                        ? 'bg-purple-500/20 border-purple-500 text-purple-300'
-                        : 'bg-transparent border-[rgba(139,92,246,0.3)] text-gray-400 hover:border-purple-400'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
+              <span className="block text-sm font-semibold text-gray-400 mb-2">Escolaridade</span>
+              {chips('filter_education', educationOptions)}
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-400 mb-3">Religião</label>
-              <div className="flex flex-wrap gap-2">
-                {religionOptions.filter(opt => opt.value !== 'prefer_not_to_say').map(opt => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => handleMultiSelect('filter_religion', opt.value)}
-                    className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${
-                      (formData.filter_religion || []).includes(opt.value)
-                        ? 'bg-purple-500/20 border-purple-500 text-purple-300'
-                        : 'bg-transparent border-[rgba(139,92,246,0.3)] text-gray-400 hover:border-purple-400'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
+              <span className="block text-sm font-semibold text-gray-400 mb-2">Religião</span>
+              {chips('filter_religion', religionOptions)}
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-400 mb-3">Política</label>
-              <div className="flex flex-wrap gap-2">
-                {politicsOptions.filter(opt => opt.value !== 'prefer_not_to_say').map(opt => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => handleMultiSelect('filter_politics', opt.value)}
-                    className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${
-                      (formData.filter_politics || []).includes(opt.value)
-                        ? 'bg-purple-500/20 border-purple-500 text-purple-300'
-                        : 'bg-transparent border-[rgba(139,92,246,0.3)] text-gray-400 hover:border-purple-400'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
+              <span className="block text-sm font-semibold text-gray-400 mb-2">Política</span>
+              {chips('filter_politics', politicsOptions)}
             </div>
-
           </div>
         )}
-      </div>
-
+      </section>
     </div>
   );
 }

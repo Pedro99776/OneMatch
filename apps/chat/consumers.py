@@ -56,6 +56,15 @@ class ChatConsumer(AsyncWebsocketConsumer):
         await database_sync_to_async(touch_last_active)(self.user.id)
         self.is_present = True
 
+        # Quem entra fica sabendo se a outra pessoa já está na conversa, e ela é avisada
+        other_present = await database_sync_to_async(presence.is_present)(self.match_id, self.other_user_id)
+        await self.send(text_data=json.dumps({
+            'type': 'presence', 'user_id': self.other_user_id, 'present': other_present,
+        }))
+        await self.channel_layer.group_send(
+            self.room_group_name, {'type': 'presence_status', 'user_id': self.user.id, 'present': True}
+        )
+
     async def disconnect(self, close_code):
         if not self.match_id:
             return
@@ -63,6 +72,12 @@ class ChatConsumer(AsyncWebsocketConsumer):
         if self.is_present:
             await database_sync_to_async(presence.mark_absent)(self.match_id, self.user.id)
             self.is_present = False
+            # Só avisa a saída quando não sobrou outra conexão aberta (outro aparelho ou aba)
+            still_here = await database_sync_to_async(presence.is_present)(self.match_id, self.user.id)
+            if not still_here:
+                await self.channel_layer.group_send(
+                    self.room_group_name, {'type': 'presence_status', 'user_id': self.user.id, 'present': False}
+                )
 
     # ------------------------------------------------------------------
     # Recebe do app
@@ -205,6 +220,13 @@ class ChatConsumer(AsyncWebsocketConsumer):
         if event['reader_id'] == self.user.id:
             return
         await self.send(text_data=json.dumps({'type': 'read_receipt', 'reader_id': event['reader_id']}))
+
+    async def presence_status(self, event):
+        if event['user_id'] == self.user.id:
+            return
+        await self.send(text_data=json.dumps({
+            'type': 'presence', 'user_id': event['user_id'], 'present': event['present'],
+        }))
 
     async def reaction_status(self, event):
         await self.send(text_data=json.dumps({

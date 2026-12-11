@@ -1,10 +1,10 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { markExploreUnlocked } from '../components/nav/useNavItems';
 import {
-  Send, ArrowLeft, Loader2, User, MoreVertical, BadgeCheck, Clock, Sparkles,
-  UserX, Flag, HeartCrack, Eye, WifiOff,
+  Send, ArrowLeft, User, MoreVertical, BadgeCheck, UserX, Flag, DoorOpen, Eye, WifiOff,
 } from 'lucide-react';
-import { matchingAPI, chatAPI, safetyAPI, apiErrorMessage } from '../services/api';
+import { matchingAPI, chatAPI, safetyAPI, profileAPI, apiErrorMessage } from '../services/api';
 import { createReconnectingSocket, fetchWsTicket } from '../services/realtime';
 import { chatCache, mergeMessages, setChatUnread } from '../services/chatCache';
 import { onNotification } from '../services/notifications';
@@ -12,12 +12,18 @@ import { getUnseenEndedMatch, markEndedMatchSeen } from '../services/endedMatch'
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import ProfilePreviewModal from '../components/profile/ProfilePreviewModal';
+import ProfileDetails from '../components/profile/ProfileDetails';
 import NavSidebar from '../components/NavSidebar';
 import MessageBubble from '../components/chat/MessageBubble';
+import OriginCard from '../components/chat/OriginCard';
+import DeadlineRing from '../components/chat/DeadlineRing';
+import TypingDots from '../components/chat/TypingDots';
 import UnmatchModal from '../components/chat/UnmatchModal';
 import MatchEndedScreen from '../components/chat/MatchEndedScreen';
 import ReportModal from '../components/safety/ReportModal';
-import Portal from '../components/Portal';
+import Sheet from '../components/ui/Sheet';
+import { Skeleton } from '../components/ui/Skeleton';
+import '../styles/chat.css';
 
 const PAGE_SIZE = 50; // igual ao servidor
 const MAX_LENGTH = 2000;
@@ -46,6 +52,7 @@ function formatDateSeparator(isoString) {
 
 const ACTIVITY_LABEL = {
   online: 'Online agora',
+  left: 'Online há pouco',
   recent: 'Esteve online hoje',
   away: 'Offline',
 };
@@ -59,6 +66,70 @@ function formatRemaining(ms) {
 }
 
 const newClientId = () => `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
+// Resumo honesto do que foi vivido, para a janela de encerrar.
+// Com mensagens antigas ainda não carregadas, o número vira "pelo menos".
+function conversationSummary(createdAt, count, partial, now) {
+  if (!createdAt) return null;
+  const days = Math.floor((now - new Date(createdAt).getTime()) / 86400000);
+  if (Number.isNaN(days)) return null;
+  if (count === 0) {
+    if (days < 1) return 'Vocês deram match hoje e ainda não trocaram mensagens.';
+    return `Vocês deram match há ${days === 1 ? '1 dia' : `${days} dias`} e ainda não trocaram mensagens.`;
+  }
+  const daysText = days < 1 ? 'Menos de um dia de conversa' : days === 1 ? '1 dia de conversa' : `${days} dias de conversa`;
+  const countText = `${partial ? 'pelo menos ' : ''}${count} ${count === 1 ? 'mensagem trocada' : 'mensagens trocadas'}`;
+  return `${daysText}, ${countText}.`;
+}
+
+function useIsDesktop() {
+  const [desktop, setDesktop] = useState(() => window.matchMedia?.('(min-width: 1024px)').matches ?? false);
+  useEffect(() => {
+    const query = window.matchMedia?.('(min-width: 1024px)');
+    if (!query) return undefined;
+    const onChange = () => setDesktop(query.matches);
+    query.addEventListener?.('change', onChange);
+    return () => query.removeEventListener?.('change', onChange);
+  }, []);
+  return desktop;
+}
+
+// Coração de um traço só (o mesmo da marca), desenhado uma vez
+const HEART = 'M57.5 91C55 89.3 52.5 87.6 50 86C22 66 8 50 10 33C12 18 26 10 38 12C46 13 50 20 50 27C50 20 54 13 62 12C74 10 88 18 90 33C92 50 78 66 50 86C47.5 87.6 45 89.3 42.5 91';
+
+/** Formato da conversa enquanto ela chega: cabeçalho e algumas falas. */
+function ChatSkeleton() {
+  const rows = [
+    { mine: false, w: '58%' },
+    { mine: false, w: '42%' },
+    { mine: true, w: '50%' },
+    { mine: false, w: '64%' },
+    { mine: true, w: '36%' },
+  ];
+  return (
+    <div className="h-dvh bg-canvas flex overflow-hidden" role="status" aria-label="Carregando conversa">
+      <NavSidebar />
+      <div className="flex-1 min-w-0 flex justify-center md:bg-surface-sunken">
+        <div className="h-full w-full md:max-w-[760px] flex flex-col bg-canvas md:border-x md:border-line/10">
+          <div className="flex items-center gap-3 px-4 pb-3 border-b border-line/10" style={{ paddingTop: 'calc(var(--sat) + 14px)' }}>
+            <Skeleton className="w-11 h-11 !rounded-full" />
+            <div className="space-y-2">
+              <Skeleton className="h-4 w-28 !rounded-full" />
+              <Skeleton className="h-3 w-20 !rounded-full" />
+            </div>
+          </div>
+          <div className="flex-1 px-4 py-6 space-y-3 overflow-hidden">
+            {rows.map((r, i) => (
+              <div key={i} className={`flex ${r.mine ? 'justify-end' : 'justify-start'}`}>
+                <Skeleton className="h-10 !rounded-3xl" style={{ width: r.w }} />
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Página
@@ -77,13 +148,16 @@ export default function ChatPage() {
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [newMessage, setNewMessage] = useState('');
   const [isOtherTyping, setIsOtherTyping] = useState(false);
+  // Presença ao vivo pelo socket: true na conversa, false saiu, null ainda sem aviso
+  const [otherPresent, setOtherPresent] = useState(null);
   const [connected, setConnected] = useState(true);
   const [now, setNow] = useState(Date.now());
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const [showUnmatch, setShowUnmatch] = useState(false);
-  const [isUnmatching, setIsUnmatching] = useState(false);
+  const [unmatchBusy, setUnmatchBusy] = useState(null); // null | 'end' | 'pause'
+  const isDesktop = useIsDesktop();
   const [showReport, setShowReport] = useState(false);
   const [confirmBlock, setConfirmBlock] = useState(false);
   const [ended, setEnded] = useState(null); // dados do match encerrado pela outra pessoa
@@ -98,6 +172,9 @@ export default function ChatPage() {
   const markReadTimerRef = useRef(null);
   const sendTimersRef = useRef({});
   const endingByMeRef = useRef(false);
+  const asideRef = useRef(null);
+  // Só mensagens que chegam depois da abertura entram com animação
+  const liveSinceRef = useRef(Date.now());
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
 
@@ -188,11 +265,13 @@ export default function ChatPage() {
           const idx = data.client_id ? prev.findIndex((m) => m.client_id === data.client_id) : -1;
           if (idx !== -1) {
             const next = prev.filter((_, i) => i !== idx);
-            return mergeMessages(next, [incoming]);
+            // Mantém a mesma chave da versão pendente: a bolha não remonta
+            return mergeMessages(next, [{ ...incoming, client_id: data.client_id }]);
           }
           return mergeMessages(prev, [incoming]);
         });
         if (data.sender_id !== myId) {
+          setOtherPresent(true);
           setIsOtherTyping(false);
           if (stickToBottomRef.current) emitMarkRead();
         }
@@ -200,7 +279,12 @@ export default function ChatPage() {
           ? { ...m, has_conversation_started: true, first_message_deadline: null } : m));
         break;
       }
+      case 'presence':
+        setOtherPresent(!!data.present);
+        if (!data.present) setIsOtherTyping(false);
+        break;
       case 'typing':
+        if (data.is_typing) setOtherPresent(true);
         clearTimeout(typingTimerRef.current);
         setIsOtherTyping(!!data.is_typing);
         if (data.is_typing) typingTimerRef.current = setTimeout(() => setIsOtherTyping(false), 5000);
@@ -297,6 +381,7 @@ export default function ChatPage() {
       if (latest) applyLatest(latest);
       else await refetchLatest(current.id);
       if (!alive) return;
+      liveSinceRef.current = Date.now();
       setIsLoading(false);
 
       socketRef.current = createReconnectingSocket(`/ws/chat/${current.id}/`, {
@@ -312,6 +397,7 @@ export default function ChatPage() {
         onClose: () => {
           clearInterval(pingTimer);
           setConnected(false);
+          setOtherPresent(null);
         },
       }, { closeWhenHidden: true, ticket: ticketPromise });
     };
@@ -437,23 +523,41 @@ export default function ChatPage() {
     }
   };
 
-  const handleUnmatch = async ({ reason, farewell }) => {
-    if (!match) return;
-    setIsUnmatching(true);
+  const handleUnmatch = async ({ reason, farewell, pause }) => {
+    if (!match || unmatchBusy) return;
+    setUnmatchBusy(pause ? 'pause' : 'end');
     endingByMeRef.current = true;
     try {
       await matchingAPI.unmatch(match.id, { reason, farewell });
-      await markEndedMatchSeen(match.id);
-      socketRef.current?.close();
-      chatCache.match = null;
-      chatCache.messages = [];
-      await loadProfile();
-      navigate('/discover', { replace: true });
     } catch (err) {
       endingByMeRef.current = false;
       toast.error(apiErrorMessage(err, 'Não foi possível encerrar o match.'));
-      setIsUnmatching(false);
+      setUnmatchBusy(null);
+      return;
     }
+    // O match já acabou: se a pausa falhar, avisa e segue
+    if (pause) {
+      try {
+        // Mesma chamada do ajuste "Pausar meu perfil" em Privacidade
+        await profileAPI.patchMe({ is_paused: true });
+        toast.success('Match encerrado e perfil pausado. Volte quando quiser.');
+      } catch {
+        toast.error('O match foi encerrado, mas não deu para pausar o perfil. Dá para pausar em Perfil.');
+      }
+    }
+    await markEndedMatchSeen(match.id);
+    socketRef.current?.close();
+    chatCache.match = null;
+    chatCache.messages = [];
+    await loadProfile();
+    markExploreUnlocked();
+    navigate('/discover', { replace: true, state: { matchEnded: true } });
+  };
+
+  const openProfile = () => {
+    // No computador o perfil já está ao lado: só volta ao topo dele
+    if (isDesktop) asideRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    else setShowProfile(true);
   };
 
   const leaveAfterSafetyAction = async (message) => {
@@ -463,7 +567,8 @@ export default function ChatPage() {
     chatCache.messages = [];
     await loadProfile();
     toast.success(message);
-    navigate('/discover', { replace: true });
+    markExploreUnlocked();
+    navigate('/discover', { replace: true, state: { matchEnded: true } });
   };
 
   const handleBlock = async () => {
@@ -510,6 +615,8 @@ export default function ChatPage() {
 
   const hasTextMessage = useMemo(() => messages.some((m) => m.kind === 'text' && typeof m.id === 'number'), [messages]);
   const deadline = match?.first_message_deadline && !hasTextMessage ? new Date(match.first_message_deadline).getTime() : null;
+  // Janela total do prazo (48 h desde o match), para o anel em volta da foto
+  const deadlineTotal = deadline && match?.created_at ? deadline - new Date(match.created_at).getTime() : 48 * 3600000;
   const lastText = useMemo(() => [...messages].reverse().find((m) => m.kind === 'text'), [messages]);
   const isStale = !!lastText && now - new Date(lastText.created_at).getTime() > 7 * 24 * 3600000;
 
@@ -529,19 +636,19 @@ export default function ChatPage() {
     return items;
   }, [otherUser]);
 
-  const likeCommentLabel = useCallback((msg) => {
-    const [type, rawId] = (msg.context || '').split(':');
-    const id = Number(rawId);
-    const mine = msg.sender_id === myId;
-    const targetProfile = mine ? otherUser : profile;
-    if (type === 'prompt') {
-      const prompt = targetProfile?.prompts?.find((p) => p.id === id);
-      const about = prompt ? `: “${prompt.question}”` : '';
-      return mine ? `Você comentou a resposta${about}` : `Comentou sua resposta${about}`;
+  // Última mensagem minha que a outra pessoa já leu: ganha a fotinho dela embaixo
+  const lastReadMineId = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (m.sender_id === myId && m.is_read && typeof m.id === 'number' && m.kind !== 'farewell') return m.id;
     }
-    if (type === 'photo') return mine ? 'Você comentou uma foto' : 'Comentou sua foto';
-    return mine ? 'Seu comentário no like' : 'Comentário no like';
-  }, [myId, otherUser, profile]);
+    return null;
+  }, [messages, myId]);
+
+  const summary = useMemo(() => {
+    const exchanged = messages.filter((m) => m.kind !== 'farewell' && m.status !== 'failed').length;
+    return conversationSummary(match?.created_at, exchanged, hasMore, now);
+  }, [match?.created_at, messages, hasMore, now]);
 
   // ------------------------------------------------------------------ render
 
@@ -553,278 +660,311 @@ export default function ChatPage() {
           await markEndedMatchSeen(ended.id);
           chatCache.match = null;
           chatCache.messages = [];
-          navigate('/discover', { replace: true });
+          markExploreUnlocked();
+          navigate('/discover', { replace: true, state: { matchEnded: true } });
         }}
       />
     );
   }
 
-  if (isLoading || !match) {
-    return (
-      <div className="min-h-dvh bg-canvas flex items-center justify-center">
-        <div className="flex flex-col items-center gap-4 animate-fade-in">
-          <Loader2 className="w-10 h-10 text-purple-400 animate-spin" />
-          <p className="text-gray-400">Carregando conversa...</p>
-        </div>
-      </div>
-    );
-  }
+  if (isLoading || !match) return <ChatSkeleton />;
 
-  const activity = otherUser?.activity_status;
+  // O aviso ao vivo vale mais que o status do carregamento da conversa
+  let activity = otherUser?.activity_status;
+  if (otherPresent === true) activity = 'online';
+  else if (otherPresent === false && activity === 'online') activity = 'left';
+  const otherName = otherUser?.display_name || 'Seu match';
+  const remaining = deadline ? Math.min(deadlineTotal, Math.max(0, deadline - now)) : 0;
+
+  const avatar = (
+    <div className="relative w-10 h-10 flex-shrink-0">
+      <div className="w-10 h-10 rounded-full overflow-hidden bg-surface-2">
+        {otherPhoto ? (
+          <img src={otherPhoto} alt={otherName} className="w-full h-full object-cover" />
+        ) : (
+          <div className="w-full h-full flex items-center justify-center"><User className="w-5 h-5 text-gray-500" /></div>
+        )}
+      </div>
+      {activity === 'online' && (
+        <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-green-400 border-2 border-canvas" />
+      )}
+    </div>
+  );
+
+  let subtitle;
+  if (isOtherTyping) {
+    subtitle = <span className="text-xs text-act-400">digitando…</span>;
+  } else if (deadline) {
+    subtitle = (
+      <span className="text-xs text-gray-400">
+        <span className="tabular-nums">{formatRemaining(remaining)}</span> para a primeira mensagem
+      </span>
+    );
+  } else {
+    subtitle = <span className="text-xs text-gray-500">{ACTIVITY_LABEL[activity] || (isDesktop ? '' : 'Toque para ver o perfil')}</span>;
+  }
 
   return (
     <div className="h-dvh bg-canvas flex overflow-hidden">
       <NavSidebar />
-      {/* No computador, a conversa fica numa coluna central com a barra lateral */}
-      <div className="flex-1 min-w-0 flex justify-center md:bg-surface-sunken">
-        <div className="h-full w-full md:max-w-[760px] flex flex-col bg-canvas md:border-x md:border-line/10 relative">
-          {/* Cabeçalho */}
-          <header
-            className="flex items-center gap-3 px-4 pb-3 glass-strong border-b border-line/15 flex-shrink-0 relative z-30"
-            style={{ paddingTop: 'calc(var(--sat) + 14px)' }}
-          >
-            <button onClick={() => navigate('/discover')} className="md:hidden p-1 text-gray-400 hover:text-gray-100 transition-colors" aria-label="Voltar">
-              <ArrowLeft className="w-6 h-6" />
-            </button>
+      <div className="flex-1 min-w-0 flex">
+        {/* No computador, a conversa fica numa coluna central e o perfil ao lado */}
+        <div className="flex-1 min-w-0 flex justify-center md:bg-surface-sunken">
+          <div className="h-full w-full md:max-w-[760px] flex flex-col bg-canvas md:border-x md:border-line/10 relative">
+            {/* Cabeçalho */}
+            <header
+              className="flex items-center gap-3 px-4 pb-3 bg-canvas border-b border-line/10 flex-shrink-0 relative z-30"
+              style={{ paddingTop: 'calc(var(--sat) + 14px)' }}
+            >
+              <button onClick={() => navigate('/discover')} className="md:hidden p-1 text-gray-400 hover:text-gray-100 transition-colors" aria-label="Voltar">
+                <ArrowLeft className="w-6 h-6" />
+              </button>
 
+              <button
+                type="button"
+                className="flex items-center gap-3 flex-1 min-w-0 text-left hover:bg-fg/5 rounded-2xl p-1 transition-colors"
+                onClick={openProfile}
+              >
+                {deadline ? (
+                  <DeadlineRing remainingMs={remaining} totalMs={deadlineTotal} size={48}>
+                    {avatar}
+                  </DeadlineRing>
+                ) : avatar}
+                <div className="min-w-0">
+                  <h2 className="font-heading text-lg font-semibold leading-tight truncate flex items-center gap-1 text-gray-100">
+                    <span className="truncate">{otherName}</span>
+                    {otherUser?.is_verified && <BadgeCheck className="w-4 h-4 text-sky-400 flex-shrink-0" aria-label="Perfil verificado" />}
+                  </h2>
+                  {subtitle}
+                </div>
+              </button>
+
+              <div className="relative">
+                <button
+                  onClick={() => setMenuOpen((v) => !v)}
+                  className="p-2 rounded-full text-gray-400 hover:text-gray-100 hover:bg-fg/5 transition-colors"
+                  aria-label="Mais opções"
+                  aria-expanded={menuOpen}
+                >
+                  <MoreVertical className="w-5 h-5" />
+                </button>
+                {menuOpen && (
+                  <>
+                    <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} />
+                    <div className="absolute right-0 top-full mt-2 z-50 w-56 bg-surface border border-line/15 rounded-2xl p-1.5 shadow-soft animate-fade-swap" role="menu">
+                      {!isDesktop && (
+                        <MenuItem icon={Eye} label="Ver perfil" onClick={() => { setMenuOpen(false); setShowProfile(true); }} />
+                      )}
+                      <MenuItem icon={DoorOpen} label="Encerrar match" onClick={() => { setMenuOpen(false); setShowUnmatch(true); }} />
+                      <div className="h-px bg-line/10 my-1" />
+                      <MenuItem icon={UserX} label="Bloquear" danger onClick={() => { setMenuOpen(false); setConfirmBlock(true); }} />
+                      <MenuItem icon={Flag} label="Denunciar" danger onClick={() => { setMenuOpen(false); setShowReport(true); }} />
+                    </div>
+                  </>
+                )}
+              </div>
+            </header>
+
+            {/* Avisos */}
+            {!connected && (
+              <div className="flex items-center justify-center gap-2 px-4 py-1.5 text-xs bg-amber-500/10 text-amber-400 border-b border-amber-500/20 flex-shrink-0">
+                <WifiOff className="w-3.5 h-3.5" /> Reconectando... suas mensagens saem assim que a conexão voltar.
+              </div>
+            )}
+            {!deadline && isStale && (
+              <div className="px-4 py-2 text-xs text-gray-400 bg-surface-sunken border-b border-line/10 flex-shrink-0">
+                Faz uma semana que ninguém escreve. Quer puxar um assunto?
+              </div>
+            )}
+
+            {/* Mensagens */}
+            <div ref={listRef} onScroll={handleScroll} className="flex-1 overflow-y-auto px-4 py-4 overscroll-contain">
+              {loadingOlder && (
+                <div className="flex flex-col gap-2 py-2" aria-hidden="true">
+                  <Skeleton className="h-9 w-2/5 !rounded-3xl" />
+                  <Skeleton className="h-9 w-1/3 !rounded-3xl self-end" />
+                </div>
+              )}
+              {!hasMore && messages.length >= PAGE_SIZE && (
+                <p className="text-center text-[11px] text-gray-500 py-2">Início da conversa</p>
+              )}
+
+              {messages.length === 0 && (
+                <div className="flex flex-col items-center justify-center text-center py-12 h-full">
+                  <svg viewBox="0 0 100 100" className="w-16 h-16 mb-5 text-act-400" fill="none" aria-hidden="true">
+                    <path
+                      d={HEART}
+                      pathLength="1"
+                      strokeDasharray="1"
+                      stroke="currentColor"
+                      strokeWidth="4"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="animate-draw"
+                    />
+                  </svg>
+                  <h3 className="font-heading text-2xl font-semibold text-gray-100 mb-2">Você e {otherName}.</h3>
+                  <p className="text-gray-400 text-sm max-w-xs leading-relaxed">
+                    Qualquer um dos dois pode começar. Vocês têm até 48 horas para a primeira mensagem.
+                  </p>
+                </div>
+              )}
+
+              {messages.map((msg, index) => {
+                const prevMsg = messages[index - 1];
+                const nextMsg = messages[index + 1];
+                const isMine = msg.sender_id === myId;
+                const isFirstInGroup = !prevMsg || prevMsg.sender_id !== msg.sender_id || prevMsg.kind !== msg.kind;
+                const isLastInGroup = !nextMsg || nextMsg.sender_id !== msg.sender_id || nextMsg.kind !== msg.kind;
+                const showDateSep = msg.created_at && (!prevMsg || !isSameDay(prevMsg.created_at, msg.created_at));
+                const animate = msg.status === 'pending' || new Date(msg.created_at).getTime() > liveSinceRef.current;
+                return (
+                  <div key={msg.client_id || msg.id}>
+                    {showDateSep && (
+                      <div className="flex items-center gap-3 my-4">
+                        <div className="flex-1 h-px bg-line/10" />
+                        <span className="text-xs text-gray-500 font-medium px-2">{formatDateSeparator(msg.created_at)}</span>
+                        <div className="flex-1 h-px bg-line/10" />
+                      </div>
+                    )}
+                    {/* Origem da conversa: o que foi curtido, logo acima do comentário */}
+                    {msg.kind === 'like_comment' && (
+                      <OriginCard msg={msg} myId={myId} me={profile} other={otherUser} />
+                    )}
+                    <MessageBubble
+                      msg={msg}
+                      isMine={isMine}
+                      myId={myId}
+                      isFirstInGroup={isFirstInGroup || msg.kind === 'like_comment'}
+                      isLastInGroup={isLastInGroup}
+                      readBy={msg.id === lastReadMineId ? { photo: otherPhoto, name: otherUser?.display_name } : null}
+                      animate={animate}
+                      canReact={connected}
+                      onReact={react}
+                      onRetry={retryMessage}
+                    />
+                  </div>
+                );
+              })}
+
+              {isOtherTyping && <TypingDots />}
+            </div>
+
+            {/* Sugestões de assunto: conversa vazia ou parada */}
+            {(!hasTextMessage || isStale) && !newMessage && (
+              <div className="flex gap-2 overflow-x-auto hide-scrollbar px-4 py-2 border-t border-line/10 flex-shrink-0">
+                {suggestions.map((s) => (
+                  <button
+                    key={s.key}
+                    type="button"
+                    onClick={() => applySuggestion(s.text)}
+                    className="flex-shrink-0 max-w-[240px] truncate px-3.5 py-2 rounded-full text-xs font-medium border border-line/15 text-gray-300 hover:bg-fg/5 hover:text-gray-100 transition-colors"
+                  >
+                    {s.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Campo de mensagem */}
+            <form
+              onSubmit={sendMessage}
+              className="flex items-end gap-3 px-4 pt-3 border-t border-line/10 bg-surface-sunken flex-shrink-0"
+              style={{ paddingBottom: 'max(0.75rem, calc(var(--sab) + 0.5rem))' }}
+            >
+              <div className="flex-1 min-w-0">
+                <textarea
+                  id="chat-input"
+                  ref={inputRef}
+                  rows={1}
+                  value={newMessage}
+                  onChange={handleInputChange}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      sendMessage();
+                    }
+                  }}
+                  placeholder="Escreva uma mensagem..."
+                  className="input-field w-full !rounded-3xl resize-none !py-3 leading-snug"
+                  autoComplete="off"
+                  maxLength={MAX_LENGTH}
+                  aria-label="Mensagem"
+                />
+                {newMessage.length > MAX_LENGTH - 200 && (
+                  <p className="text-[11px] text-gray-500 text-right mt-1 tabular-nums">{newMessage.length}/{MAX_LENGTH}</p>
+                )}
+              </div>
+              <button
+                id="chat-send"
+                type="submit"
+                disabled={!newMessage.trim()}
+                className="w-12 h-12 mb-0.5 rounded-full bg-act-500 hover:bg-act-600 flex items-center justify-center text-white disabled:opacity-30 active:scale-95 transition-[transform,background-color] motion-reduce:transition-none flex-shrink-0"
+                aria-label="Enviar"
+              >
+                <Send className="w-5 h-5" />
+              </button>
+            </form>
+          </div>
+        </div>
+
+        {/* Computador: perfil do match fixo à direita, no lugar da janela */}
+        {isDesktop && otherUser && (
+          <aside
+            ref={asideRef}
+            className="w-[340px] xl:w-[400px] flex-shrink-0 h-full overflow-y-auto hide-scrollbar border-l border-line/10 bg-canvas pb-10"
+            aria-label={`Perfil de ${otherName}`}
+          >
+            <ProfileDetails profile={otherUser} />
+          </aside>
+        )}
+      </div>
+
+      {/* Janelas */}
+      <UnmatchModal
+        open={showUnmatch}
+        partnerName={otherUser?.display_name}
+        summary={summary}
+        busy={unmatchBusy}
+        onCancel={() => { if (!unmatchBusy) setShowUnmatch(false); }}
+        onConfirm={handleUnmatch}
+      />
+
+      <Sheet
+        open={confirmBlock}
+        onClose={() => setConfirmBlock(false)}
+        title={`Bloquear ${otherName}?`}
+        maxWidth={440}
+        footer={(
+          <div className="flex gap-3">
+            <button type="button" onClick={() => setConfirmBlock(false)} className="btn-secondary flex-1 !py-3"><span>Cancelar</span></button>
             <button
               type="button"
-              className="flex items-center gap-3 flex-1 min-w-0 text-left hover:bg-fg/5 rounded-xl p-1 transition-colors"
-              onClick={() => setShowProfile(true)}
+              onClick={handleBlock}
+              className="flex-1 min-h-[48px] py-3 rounded-full bg-gray-100 text-canvas font-semibold hover:opacity-90 transition-opacity"
             >
-              <div className="relative w-10 h-10 flex-shrink-0">
-                <div className="w-10 h-10 rounded-full overflow-hidden border-2 border-purple-500/30">
-                  {otherPhoto ? (
-                    <img src={otherPhoto} alt={otherUser?.display_name} className="w-full h-full object-cover" />
-                  ) : (
-                    <div className="w-full h-full gradient-bg flex items-center justify-center"><User className="w-5 h-5 text-white" /></div>
-                  )}
-                </div>
-                {activity === 'online' && (
-                  <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-green-400 border-2 border-surface-sunken" />
-                )}
-              </div>
-              <div className="min-w-0">
-                <h2 className="text-sm font-semibold truncate flex items-center gap-1">
-                  {otherUser?.display_name || 'Seu match'}
-                  {otherUser?.is_verified && <BadgeCheck className="w-4 h-4 text-sky-400 flex-shrink-0" aria-label="Perfil verificado" />}
-                </h2>
-                {isOtherTyping ? (
-                  <span className="text-xs text-purple-400 italic">digitando...</span>
-                ) : (
-                  <span className="text-xs text-gray-500">{ACTIVITY_LABEL[activity] || 'Toque para ver o perfil'}</span>
-                )}
-              </div>
+              Bloquear
             </button>
-
-            <div className="relative">
-              <button
-                onClick={() => setMenuOpen((v) => !v)}
-                className="p-2 rounded-xl text-gray-400 hover:text-gray-100 hover:bg-fg/5 transition-all"
-                aria-label="Mais opções"
-                aria-expanded={menuOpen}
-              >
-                <MoreVertical className="w-5 h-5" />
-              </button>
-              {menuOpen && (
-                <>
-                  <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} />
-                  <div className="absolute right-0 top-full mt-2 z-50 w-56 glass-strong rounded-2xl p-1.5 shadow-2xl animate-fade-in" role="menu">
-                    <MenuItem icon={Eye} label="Ver perfil" onClick={() => { setMenuOpen(false); setShowProfile(true); }} />
-                    <MenuItem icon={HeartCrack} label="Encerrar match" onClick={() => { setMenuOpen(false); setShowUnmatch(true); }} />
-                    <div className="h-px bg-[rgba(139,92,246,0.15)] my-1" />
-                    <MenuItem icon={UserX} label="Bloquear" danger onClick={() => { setMenuOpen(false); setConfirmBlock(true); }} />
-                    <MenuItem icon={Flag} label="Denunciar" danger onClick={() => { setMenuOpen(false); setShowReport(true); }} />
-                  </div>
-                </>
-              )}
-            </div>
-          </header>
-
-          {/* Avisos */}
-          {!connected && (
-            <div className="flex items-center justify-center gap-2 px-4 py-1.5 text-xs bg-amber-500/10 text-amber-400 border-b border-amber-500/20 flex-shrink-0">
-              <WifiOff className="w-3.5 h-3.5" /> Reconectando... suas mensagens saem assim que a conexão voltar.
-            </div>
-          )}
-          {deadline && (
-            <div className="flex items-center gap-2 px-4 py-2 text-xs bg-purple-500/10 text-purple-300 border-b border-line/15 flex-shrink-0">
-              <Clock className="w-4 h-4 flex-shrink-0" />
-              <span>
-                Faltam <strong>{formatRemaining(deadline - now)}</strong> para a primeira mensagem. Sem ela, o match expira e vocês voltam a explorar.
-              </span>
-            </div>
-          )}
-          {!deadline && isStale && (
-            <div className="flex items-center gap-2 px-4 py-2 text-xs bg-fg/5 text-gray-400 border-b border-line/15 flex-shrink-0">
-              <Sparkles className="w-4 h-4 flex-shrink-0 text-purple-400" />
-              <span>A conversa está parada há mais de uma semana. Puxe um assunto abaixo, ou encerre com carinho pelo menu.</span>
-            </div>
-          )}
-
-          {/* Mensagens */}
-          <div ref={listRef} onScroll={handleScroll} className="flex-1 overflow-y-auto px-4 py-4 overscroll-contain">
-            {loadingOlder && (
-              <div className="flex justify-center py-2"><Loader2 className="w-5 h-5 animate-spin text-purple-400" /></div>
-            )}
-            {!hasMore && messages.length >= PAGE_SIZE && (
-              <p className="text-center text-[11px] text-gray-600 py-2">Início da conversa</p>
-            )}
-
-            {messages.length === 0 && (
-              <div className="flex flex-col items-center justify-center text-center py-12 h-full animate-fade-in">
-                <div className="w-16 h-16 rounded-full gradient-bg flex items-center justify-center mb-4 animate-pulse-glow">
-                  <svg viewBox="0 0 24 24" className="w-8 h-8 text-white fill-white" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-                    <path d="M12 21.593c-5.63-5.539-11-10.297-11-14.402 0-3.791 3.068-5.191 5.281-5.191 1.312 0 4.151.501 5.719 4.457 1.59-3.968 4.464-4.447 5.726-4.447 2.54 0 5.274 1.621 5.274 5.181 0 4.069-5.136 8.625-11 14.402z" />
-                  </svg>
-                </div>
-                <h3 className="font-semibold text-lg mb-2">Vocês deram match!</h3>
-                <p className="text-gray-400 text-sm max-w-xs">
-                  Este é o seu único match agora. Mande a primeira mensagem e comece uma conexão de verdade.
-                </p>
-              </div>
-            )}
-
-            {messages.map((msg, index) => {
-              const prevMsg = messages[index - 1];
-              const nextMsg = messages[index + 1];
-              const isMine = msg.sender_id === myId;
-              const isFirstInGroup = !prevMsg || prevMsg.sender_id !== msg.sender_id || prevMsg.kind !== msg.kind;
-              const isLastInGroup = !nextMsg || nextMsg.sender_id !== msg.sender_id || nextMsg.kind !== msg.kind;
-              const showDateSep = msg.created_at && (!prevMsg || !isSameDay(prevMsg.created_at, msg.created_at));
-              return (
-                <div key={msg.client_id || msg.id}>
-                  {showDateSep && (
-                    <div className="flex items-center gap-3 my-4">
-                      <div className="flex-1 h-px bg-[rgba(139,92,246,0.15)]" />
-                      <span className="text-xs text-gray-500 font-medium px-2">{formatDateSeparator(msg.created_at)}</span>
-                      <div className="flex-1 h-px bg-[rgba(139,92,246,0.15)]" />
-                    </div>
-                  )}
-                  <MessageBubble
-                    msg={msg}
-                    isMine={isMine}
-                    myId={myId}
-                    isFirstInGroup={isFirstInGroup}
-                    isLastInGroup={isLastInGroup}
-                    wasRead={isMine && msg.is_read}
-                    contextLabel={msg.kind === 'like_comment' ? likeCommentLabel(msg) : null}
-                    canReact={connected}
-                    onReact={react}
-                    onRetry={retryMessage}
-                  />
-                </div>
-              );
-            })}
-
-            {isOtherTyping && (
-              <div className="flex justify-start mb-3 animate-fade-in" aria-live="polite">
-                <div className="bg-surface-2 border border-line/15 px-4 py-3 rounded-2xl rounded-bl-md flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-purple-400 animate-bounce" style={{ animationDelay: '0ms' }} />
-                  <span className="w-2 h-2 rounded-full bg-purple-400 animate-bounce" style={{ animationDelay: '150ms' }} />
-                  <span className="w-2 h-2 rounded-full bg-purple-400 animate-bounce" style={{ animationDelay: '300ms' }} />
-                </div>
-              </div>
-            )}
           </div>
+        )}
+      >
+        <p className="text-sm text-gray-400 leading-relaxed">
+          O match é encerrado e vocês não vão mais se ver no app. A pessoa não é avisada do bloqueio. Você pode desbloquear depois em Perfil.
+        </p>
+      </Sheet>
 
-          {/* Sugestões de assunto: conversa vazia ou parada */}
-          {(!hasTextMessage || isStale) && !newMessage && (
-            <div className="flex gap-2 overflow-x-auto hide-scrollbar px-4 py-2 border-t border-line/10 flex-shrink-0">
-              {suggestions.map((s) => (
-                <button
-                  key={s.key}
-                  type="button"
-                  onClick={() => applySuggestion(s.text)}
-                  className="flex-shrink-0 max-w-[240px] truncate px-3 py-2 rounded-full text-xs border border-line/30 text-purple-300 hover:bg-purple-500/10 transition-colors"
-                >
-                  💬 {s.label}
-                </button>
-              ))}
-            </div>
-          )}
+      {showReport && otherUser && (
+        <ReportModal
+          userId={otherUser.user_id}
+          name={otherUser.display_name}
+          onClose={() => setShowReport(false)}
+          onDone={handleReported}
+        />
+      )}
 
-          {/* Campo de mensagem */}
-          <form
-            onSubmit={sendMessage}
-            className="flex items-end gap-3 px-4 pt-3 border-t border-line/15 bg-surface-sunken flex-shrink-0"
-            style={{ paddingBottom: 'max(0.75rem, calc(var(--sab) + 0.5rem))' }}
-          >
-            <div className="flex-1 min-w-0">
-              <textarea
-                id="chat-input"
-                ref={inputRef}
-                rows={1}
-                value={newMessage}
-                onChange={handleInputChange}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    sendMessage();
-                  }
-                }}
-                placeholder="Escreva uma mensagem..."
-                className="input-field w-full !rounded-3xl resize-none !py-3 leading-snug"
-                autoComplete="off"
-                maxLength={MAX_LENGTH}
-                aria-label="Mensagem"
-              />
-              {newMessage.length > MAX_LENGTH - 200 && (
-                <p className="text-[11px] text-gray-500 text-right mt-1">{newMessage.length}/{MAX_LENGTH}</p>
-              )}
-            </div>
-            <button
-              id="chat-send"
-              type="submit"
-              disabled={!newMessage.trim()}
-              className="w-12 h-12 mb-0.5 rounded-full gradient-bg flex items-center justify-center text-white disabled:opacity-30 hover:scale-105 active:scale-95 transition-transform flex-shrink-0"
-              aria-label="Enviar"
-            >
-              <Send className="w-5 h-5" />
-            </button>
-          </form>
-
-          {/* Modais */}
-          {showUnmatch && (
-            <UnmatchModal
-              partnerName={otherUser?.display_name}
-              busy={isUnmatching}
-              onCancel={() => setShowUnmatch(false)}
-              onConfirm={handleUnmatch}
-            />
-          )}
-
-          {confirmBlock && (
-            <Portal><div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-6 animate-fade-in">
-              <div className="glass-strong rounded-2xl p-6 max-w-sm w-full animate-fade-in-up">
-                <h3 className="text-lg font-bold mb-2">Bloquear {otherUser?.display_name}?</h3>
-                <p className="text-sm text-gray-400 mb-6 leading-relaxed">
-                  O match é encerrado e vocês não vão mais se ver no app. A pessoa não é avisada do bloqueio. Você pode desbloquear depois em Perfil.
-                </p>
-                <div className="flex gap-3">
-                  <button onClick={() => setConfirmBlock(false)} className="back-button-intercept btn-secondary flex-1 !py-3"><span>Cancelar</span></button>
-                  <button onClick={handleBlock} className="flex-1 py-3 rounded-full bg-red-600 text-white font-semibold hover:bg-red-500 transition-colors">
-                    Bloquear
-                  </button>
-                </div>
-              </div>
-            </div></Portal>
-          )}
-
-          {showReport && otherUser && (
-            <ReportModal
-              userId={otherUser.user_id}
-              name={otherUser.display_name}
-              onClose={() => setShowReport(false)}
-              onDone={handleReported}
-            />
-          )}
-
-          {showProfile && otherUser && (
-            <ProfilePreviewModal profile={otherUser} onClose={() => setShowProfile(false)} />
-          )}
-        </div>
-      </div>
+      {showProfile && !isDesktop && otherUser && (
+        <ProfilePreviewModal profile={otherUser} onClose={() => setShowProfile(false)} />
+      )}
     </div>
   );
 }

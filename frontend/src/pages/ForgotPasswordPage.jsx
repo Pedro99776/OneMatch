@@ -1,8 +1,11 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Eye, EyeOff, KeyRound, Loader2, Lock, Mail } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, Loader2, Lock, Mail } from 'lucide-react';
 import { authAPI, apiErrorMessage } from '../services/api';
 import { useToast } from '../contexts/ToastContext';
+import BrandMark from '../components/BrandMark';
+import AuthPanel from '../components/landing/AuthPanel';
+import FormError from '../components/landing/FormError';
 
 /**
  * Recuperar senha em dois passos:
@@ -52,78 +55,74 @@ export default function ForgotPasswordPage() {
   };
 
   return (
-    <div className="min-h-dvh bg-canvas flex flex-col relative overflow-hidden">
-      <div className="absolute inset-0 pointer-events-none">
-        <div className="absolute top-[-15%] right-[-10%] w-[300px] h-[300px] rounded-full bg-purple-600/5 blur-[80px]" />
-        <div className="absolute bottom-[-15%] left-[-10%] w-[300px] h-[300px] rounded-full bg-red-600/5 blur-[80px]" />
-      </div>
+    <div className="min-h-dvh flex bg-canvas">
+      {/* Esquerda: painel vinho (só em telas grandes) */}
+      <AuthPanel />
 
-      <div className="relative z-10 px-6" style={{ paddingTop: 'calc(var(--sat) + 16px)' }}>
-        <Link to="/login" className="inline-flex items-center gap-2 text-sm text-gray-400 hover:text-gray-100 transition-colors">
-          <ArrowLeft className="w-4 h-4" /> Voltar para o login
-        </Link>
-      </div>
+      <div className="w-full lg:w-1/2 flex flex-col min-h-dvh">
+        <div className="p-6 flex-shrink-0" style={{ paddingTop: 'calc(var(--sat, env(safe-area-inset-top)) + 24px)' }}>
+          <Link to="/login" className="inline-flex items-center gap-2 text-sm font-medium text-gray-400 hover:text-gray-100 transition-colors">
+            <ArrowLeft className="w-5 h-5" /> Voltar para o login
+          </Link>
+        </div>
 
-      <div className="relative z-10 flex-1 flex items-center justify-center px-6 pb-12">
-        <div className="w-full max-w-sm animate-fade-in-up">
-          <div className="text-center mb-8">
-            <div className="w-16 h-16 rounded-2xl bg-purple-500/10 border border-purple-500/20 flex items-center justify-center mx-auto mb-5">
-              <KeyRound className="w-8 h-8 text-purple-400" />
+        <div className="flex-1 flex items-center justify-center px-6 pb-12" style={{ paddingBottom: 'calc(var(--sab, env(safe-area-inset-bottom)) + 48px)' }}>
+          <div className="w-full max-w-sm">
+            <div className="text-center mb-8 lg:text-left">
+              <BrandMark tile size={64} showName={false} className="mb-5 lg:hidden" />
+              <h1 className="text-3xl font-bold text-gray-100 mb-2">Esqueci a senha</h1>
+              <p className="text-gray-400">
+                {step === 'email' ? 'Enviamos um código para o seu e-mail.' : 'Digite o código e escolha uma nova senha.'}
+              </p>
             </div>
-            <h1 className="text-3xl font-bold font-heading mb-2">Esqueci a senha</h1>
-            <p className="text-gray-400 text-sm">
-              {step === 'email' ? 'Enviamos um código para o seu e-mail.' : 'Digite o código e escolha uma nova senha.'}
-            </p>
+
+            {step === 'email' ? (
+              <form onSubmit={requestCode} className="space-y-5">
+                <div>
+                  <label className="block text-sm font-medium text-gray-400 mb-2" htmlFor="reset-email">E-mail</label>
+                  <div className="relative">
+                    <Mail className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-500" />
+                    <input id="reset-email" type="email" required autoComplete="email" value={email}
+                      onChange={(e) => setEmail(e.target.value)} placeholder="seu@email.com" className="input-field !pl-12" />
+                  </div>
+                </div>
+                <FormError>{error}</FormError>
+                <button type="submit" disabled={loading} className="btn-primary w-full !py-3.5 disabled:opacity-50">
+                  <span className="flex justify-center">{loading ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Enviar código'}</span>
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={confirm} className="space-y-5">
+                {info && <p className="text-sm text-gray-300 bg-surface-2 border border-line/10 rounded-field p-3.5">{info}</p>}
+                <div>
+                  <label className="block text-sm font-medium text-gray-400 mb-2" htmlFor="reset-code">Código</label>
+                  <input id="reset-code" required inputMode="numeric" autoComplete="one-time-code" value={code}
+                    onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="000000" className="input-field text-center text-xl tracking-[0.5em]" />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-400 mb-2" htmlFor="reset-password">Nova senha</label>
+                  <div className="relative">
+                    <Lock className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-500" />
+                    <input id="reset-password" type={showPassword ? 'text' : 'password'} required autoComplete="new-password"
+                      value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Sua nova senha"
+                      className="input-field !pl-12 !pr-12" />
+                    <button type="button" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? 'Esconder senha' : 'Mostrar senha'}
+                      className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-100 transition-colors">
+                      {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                    </button>
+                  </div>
+                </div>
+                <FormError>{error}</FormError>
+                <button type="submit" disabled={loading || code.length !== 6 || !password} className="btn-primary w-full !py-3.5 disabled:opacity-50">
+                  <span className="flex justify-center">{loading ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Redefinir senha'}</span>
+                </button>
+                <button type="button" onClick={requestCode} disabled={loading} className="w-full text-sm text-act-400 hover:text-act-300 transition-colors">
+                  Não chegou? Enviar outro código
+                </button>
+              </form>
+            )}
           </div>
-
-          {error && (
-            <div className="mb-5 p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm animate-fade-in">{error}</div>
-          )}
-
-          {step === 'email' ? (
-            <form onSubmit={requestCode} className="space-y-5">
-              <div>
-                <label className="block text-sm font-medium text-gray-400 mb-2" htmlFor="reset-email">E-mail</label>
-                <div className="relative">
-                  <Mail className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-500" />
-                  <input id="reset-email" type="email" required autoComplete="email" value={email}
-                    onChange={(e) => setEmail(e.target.value)} placeholder="seu@email.com" className="input-field !pl-12" />
-                </div>
-              </div>
-              <button type="submit" disabled={loading} className="btn-primary w-full !py-3.5 disabled:opacity-50">
-                <span className="flex justify-center">{loading ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Enviar código'}</span>
-              </button>
-            </form>
-          ) : (
-            <form onSubmit={confirm} className="space-y-5">
-              {info && <p className="text-xs text-gray-400 bg-fg/5 rounded-xl p-3">{info}</p>}
-              <div>
-                <label className="block text-sm font-medium text-gray-400 mb-2" htmlFor="reset-code">Código</label>
-                <input id="reset-code" required inputMode="numeric" autoComplete="one-time-code" value={code}
-                  onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  placeholder="000000" className="input-field text-center text-xl tracking-[0.5em]" />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-400 mb-2" htmlFor="reset-password">Nova senha</label>
-                <div className="relative">
-                  <Lock className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-500" />
-                  <input id="reset-password" type={showPassword ? 'text' : 'password'} required autoComplete="new-password"
-                    value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Sua nova senha"
-                    className="input-field !pl-12 !pr-12" />
-                  <button type="button" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? 'Esconder senha' : 'Mostrar senha'}
-                    className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-100 transition-colors">
-                    {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                  </button>
-                </div>
-              </div>
-              <button type="submit" disabled={loading || code.length !== 6 || !password} className="btn-primary w-full !py-3.5 disabled:opacity-50">
-                <span className="flex justify-center">{loading ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Redefinir senha'}</span>
-              </button>
-              <button type="button" onClick={requestCode} disabled={loading} className="w-full text-sm text-purple-400 hover:text-purple-300">
-                Não chegou? Enviar outro código
-              </button>
-            </form>
-          )}
         </div>
       </div>
     </div>

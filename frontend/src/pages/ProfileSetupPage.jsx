@@ -1,18 +1,33 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { profileAPI } from '../services/api';
-import { ArrowLeft, ArrowRight, Loader2, Sparkles } from 'lucide-react';
-import OnboardingProgressBar from '../components/onboarding/OnboardingProgressBar';
+import { ArrowLeft, ArrowRight, ChevronDown, Loader2 } from 'lucide-react';
 import StepIdentity from '../components/onboarding/StepIdentity';
 import StepAbout from '../components/onboarding/StepAbout';
 import StepCareer from '../components/onboarding/StepCareer';
 import StepPhotos from '../components/onboarding/StepPhotos';
 import StepPrompts from '../components/onboarding/StepPrompts';
 import StepFilters from '../components/onboarding/StepFilters';
+import LivePreview, { ageFrom } from '../components/onboarding/LivePreview';
+import '../styles/profile.css';
+
+// Uma pergunta por tela. `optional` mostra o "Pular".
+const SCREENS = [
+  { key: 'name', title: 'Como você quer ser chamado(a)?', hint: 'É o nome que aparece no seu perfil.' },
+  { key: 'birth', title: 'Quando você nasceu?', hint: 'No perfil aparece só a idade.' },
+  { key: 'gender', title: 'Quem você quer conhecer?' },
+  { key: 'about', title: 'Um pouco sobre você', hint: 'Tudo aqui é opcional e dá para mudar depois.', optional: true },
+  { key: 'career', title: 'Trabalho e estudo', hint: 'Também opcional.', optional: true },
+  { key: 'photos', title: 'Suas fotos', hint: 'Até 6. A primeira aparece no topo do seu perfil.', optional: true },
+  { key: 'prompts', title: 'Suas respostas', hint: 'Escolha até 3 perguntas. Elas dão assunto para quem te curtir.', optional: true },
+  { key: 'filters', title: 'Quem você quer ver', hint: 'Sua cidade e quem aparece no seu Explorar.' },
+];
 
 export default function ProfileSetupPage() {
-  const [currentStep, setCurrentStep] = useState(1);
+  const [screenIndex, setScreenIndex] = useState(0);
+  const [direction, setDirection] = useState(1);
+  const [showPreview, setShowPreview] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const { updateProfile } = useAuth();
@@ -48,49 +63,51 @@ export default function ProfileSetupPage() {
     filter_politics: [],
   });
 
-  const totalSteps = 6;
+  const screen = SCREENS[screenIndex];
+  const isLast = screenIndex === SCREENS.length - 1;
 
   const validateStep = () => {
     setError('');
-    if (currentStep === 1) {
-      if (!formData.display_name || !formData.date_of_birth || !formData.gender || !formData.looking_for) {
-        setError('Preencha todos os campos obrigatórios.');
+    if (screen.key === 'name' && !formData.display_name.trim()) {
+      setError('Escreva como você quer ser chamado(a).');
+      return false;
+    }
+    if (screen.key === 'birth') {
+      const age = ageFrom(formData.date_of_birth);
+      if (age === null) {
+        setError('Escolha dia, mês e ano.');
         return false;
-      }
-      
-      const dob = new Date(formData.date_of_birth);
-      const today = new Date();
-      let age = today.getFullYear() - dob.getFullYear();
-      const m = today.getMonth() - dob.getMonth();
-      if (m < 0 || (m === 0 && today.getDate() < dob.getDate())) {
-          age--;
       }
       if (age < 18 || age > 99) {
         setError('Você deve ter entre 18 e 99 anos para criar uma conta no OneMatch.');
         return false;
       }
     }
-    if (currentStep === 6) {
-      if (!formData.city || !formData.state) {
-        setError('Por favor, informe sua localização.');
-        return false;
-      }
+    if (screen.key === 'gender' && (!formData.gender || !formData.looking_for)) {
+      setError('Escolha as duas opções.');
+      return false;
+    }
+    if (screen.key === 'filters' && (!formData.city || !formData.state)) {
+      setError('Informe seu estado e sua cidade.');
+      return false;
     }
     return true;
   };
 
-  const nextStep = () => {
-    if (validateStep()) {
-      window.scrollTo(0, 0);
-      setCurrentStep(prev => Math.min(prev + 1, totalSteps));
-    }
+  const goTo = (index, dir) => {
+    setError('');
+    setDirection(dir);
+    window.scrollTo(0, 0);
+    setScreenIndex(Math.min(Math.max(index, 0), SCREENS.length - 1));
   };
 
-  const prevStep = () => {
-    setError('');
-    window.scrollTo(0, 0);
-    setCurrentStep(prev => Math.max(prev - 1, 1));
+  const nextStep = () => {
+    if (validateStep()) goTo(screenIndex + 1, 1);
   };
+
+  const prevStep = () => goTo(screenIndex - 1, -1);
+
+  const skipStep = () => goTo(screenIndex + 1, 1);
 
   const handleSubmit = async () => {
     if (!validateStep()) return;
@@ -100,14 +117,14 @@ export default function ProfileSetupPage() {
       // 1. Atualizar Profile
       // Removendo campos que não vão pro profile model (date_of_birth, photos, prompts)
       const { date_of_birth, photos, prompts, ...profileData } = formData;
-      
+
       // Converte vazios de height para null pra não bugar BD numérico
       if (profileData.height_cm === '') profileData.height_cm = null;
       if (profileData.filter_min_height === '') profileData.filter_min_height = null;
       if (profileData.filter_max_height === '') profileData.filter_max_height = null;
 
       const profileResult = await updateProfile(profileData);
-      
+
       if (!profileResult.success) throw new Error('Erro ao salvar perfil');
 
       // 2. Atualizar Date of Birth (vai pro CustomUser)
@@ -140,92 +157,138 @@ export default function ProfileSetupPage() {
     }
   };
 
+  // Enter avança (no último passo, só o botão envia)
+  const onFormSubmit = (e) => {
+    e.preventDefault();
+    if (!isLast) nextStep();
+  };
+
+  // O perfil em construção, no formato que o cartão de perfil entende
+  const previewProfile = useMemo(() => ({
+    display_name: formData.display_name.trim() || 'Seu nome',
+    age: ageFrom(formData.date_of_birth),
+    city: formData.city,
+    state: formData.state,
+    bio: formData.bio,
+    height_cm: formData.height_cm,
+    religion: formData.religion,
+    politics: formData.politics,
+    children: formData.children,
+    education: formData.education,
+    university: formData.university,
+    job_title: formData.job_title,
+    company: formData.company,
+    photos: formData.photos
+      .map((p, i) => p && { id: `nova-${i}`, image: p.preview, caption: p.caption, is_primary: p.is_primary })
+      .filter(Boolean),
+    prompts: formData.prompts
+      .filter((p) => p.answer?.trim())
+      .map((p, i) => ({ id: `resposta-${i}`, question: p.question, answer: p.answer })),
+  }), [formData]);
+
+  const progress = (screenIndex + 1) / SCREENS.length;
+
+  let content = null;
+  if (screen.key === 'name') content = <StepIdentity part="name" formData={formData} setFormData={setFormData} />;
+  if (screen.key === 'birth') content = <StepIdentity part="birth" formData={formData} setFormData={setFormData} />;
+  if (screen.key === 'gender') content = <StepIdentity part="gender" formData={formData} setFormData={setFormData} />;
+  if (screen.key === 'about') content = <StepAbout formData={formData} setFormData={setFormData} />;
+  if (screen.key === 'career') content = <StepCareer formData={formData} setFormData={setFormData} />;
+  if (screen.key === 'photos') content = <StepPhotos formData={formData} setFormData={setFormData} />;
+  if (screen.key === 'prompts') content = <StepPrompts formData={formData} setFormData={setFormData} />;
+  if (screen.key === 'filters') content = <StepFilters formData={formData} setFormData={setFormData} />;
+
   return (
-    <div className="min-h-dvh bg-canvas flex flex-col relative overflow-hidden">
-      {/* Ambient Background */}
-      <div className="fixed inset-0 pointer-events-none">
-        <div className="absolute top-[-10%] left-[30%] w-[400px] h-[400px] rounded-full bg-purple-600/5 blur-[100px]" />
-        <div className="absolute bottom-[-10%] right-[20%] w-[300px] h-[300px] rounded-full bg-red-600/5 blur-[100px]" />
-      </div>
+    <div className="min-h-dvh bg-canvas flex flex-col">
+      <header className="sticky top-0 z-20 bg-canvas" style={{ paddingTop: 'var(--sat, env(safe-area-inset-top))' }}>
+        <div
+          className="h-[3px] bg-line/10 overflow-hidden"
+          role="progressbar"
+          aria-label="Progresso do perfil"
+          aria-valuemin={0}
+          aria-valuemax={SCREENS.length}
+          aria-valuenow={screenIndex + 1}
+        >
+          <div className="ob-progress h-full bg-act-500" style={{ transform: `scaleX(${progress})` }} />
+        </div>
+        <div className="w-full max-w-5xl mx-auto px-5 lg:px-8 h-14 flex items-center justify-between">
+          {screenIndex > 0 ? (
+            <button
+              type="button"
+              onClick={prevStep}
+              disabled={isLoading}
+              className="-ml-2 w-10 h-10 rounded-full flex items-center justify-center text-gray-300 hover:text-gray-100 hover:bg-fg/5 transition-colors"
+              aria-label="Voltar"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+          ) : <span />}
+          {screen.optional && (
+            <button
+              type="button"
+              onClick={skipStep}
+              className="-mr-2 px-3 py-2 rounded-full text-sm font-semibold text-gray-300 hover:text-gray-100 hover:bg-fg/5 transition-colors"
+            >
+              Pular
+            </button>
+          )}
+        </div>
+      </header>
 
-      <div 
-        className="relative z-10 flex-1 flex flex-col px-6 py-8"
-        style={{ 
-          paddingTop: 'calc(var(--sat, env(safe-area-inset-top)) + 32px)',
-          paddingBottom: 'calc(var(--sab, env(safe-area-inset-bottom)) + 32px)'
-        }}
-      >
-        <div className="w-full max-w-lg mx-auto flex-1 flex flex-col">
-          
-          <div className="flex justify-center mb-6">
-            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full glass text-sm text-gray-400">
-              <Sparkles className="w-4 h-4 text-purple-400" />
-              <span>Configure seu perfil</span>
-            </div>
+      <div className="flex-1 w-full max-w-5xl mx-auto px-5 lg:px-8 flex flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_360px] lg:gap-16">
+        <form onSubmit={onFormSubmit} noValidate className="flex-1 flex flex-col w-full max-w-lg mx-auto lg:mx-0 min-w-0">
+          <div key={screen.key} className={`ob-step pt-2 ${direction < 0 ? 'is-back' : ''}`}>
+            <h1 className="font-heading text-[2rem] leading-[1.15] text-gray-100">{screen.title}</h1>
+            {screen.hint && <p className="text-gray-400 mt-2">{screen.hint}</p>}
+            <div className="mt-8">{content}</div>
           </div>
-
-          <OnboardingProgressBar currentStep={currentStep} totalSteps={totalSteps} />
 
           {error && (
-            <div className="mb-6 p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm animate-fade-in text-center">
+            <p role="alert" className="mt-6 px-4 py-3 rounded-field bg-red-500/10 text-red-400 text-sm">
               {error}
-            </div>
+            </p>
           )}
 
-          <div className="flex-1">
-            {currentStep === 1 && <StepIdentity formData={formData} setFormData={setFormData} />}
-            {currentStep === 2 && <StepAbout formData={formData} setFormData={setFormData} />}
-            {currentStep === 3 && <StepCareer formData={formData} setFormData={setFormData} />}
-            {currentStep === 4 && <StepPhotos formData={formData} setFormData={setFormData} />}
-            {currentStep === 5 && <StepPrompts formData={formData} setFormData={setFormData} />}
-            {currentStep === 6 && <StepFilters formData={formData} setFormData={setFormData} />}
+          {/* Prévia no celular: abaixo do formulário, recolhida */}
+          <div className="lg:hidden mt-8">
+            <button
+              type="button"
+              onClick={() => setShowPreview((v) => !v)}
+              aria-expanded={showPreview}
+              className="inline-flex items-center gap-1.5 text-sm font-semibold text-act-400 hover:text-act-300 transition-colors"
+            >
+              {showPreview ? 'Esconder prévia' : 'Ver como fica'}
+              <ChevronDown className={`w-4 h-4 transition-transform ${showPreview ? 'rotate-180' : ''}`} />
+            </button>
+            {showPreview && (
+              <LivePreview profile={previewProfile} className="mt-4" frameClassName="max-h-[70dvh]" label="Assim os outros vão te ver" />
+            )}
           </div>
 
-          <div className="mt-10 flex gap-4">
-            {currentStep > 1 && (
-              <button
-                type="button"
-                onClick={prevStep}
-                disabled={isLoading}
-                className="w-14 h-14 shrink-0 rounded-xl bg-surface border border-[rgba(139,92,246,0.15)] flex items-center justify-center text-gray-400 hover:border-purple-400 hover:text-purple-400 transition-colors"
-              >
-                <ArrowLeft className="w-6 h-6" />
-              </button>
-            )}
-            
-            {currentStep < totalSteps ? (
-              <button
-                type="button"
-                onClick={nextStep}
-                className="btn-primary flex-1 !py-3.5 text-base group"
-              >
+          <div
+            className="sticky bottom-0 mt-auto pt-6 bg-canvas"
+            style={{ paddingBottom: 'calc(var(--sab, env(safe-area-inset-bottom)) + 16px)' }}
+          >
+            {isLast ? (
+              <button type="button" onClick={handleSubmit} disabled={isLoading} className="btn-primary w-full text-base">
                 <span className="flex items-center justify-center gap-2">
-                  Continuar
-                  <ArrowRight className="w-5 h-5 transition-transform group-hover:translate-x-1" />
+                  {isLoading ? <Loader2 className="w-5 h-5 animate-spin" aria-label="Salvando" /> : <>Começar a explorar <ArrowRight className="w-5 h-5" /></>}
                 </span>
               </button>
             ) : (
-              <button
-                type="button"
-                onClick={handleSubmit}
-                disabled={isLoading}
-                className="btn-primary flex-1 !py-3.5 text-base group"
-              >
+              <button type="submit" className="btn-primary w-full text-base">
                 <span className="flex items-center justify-center gap-2">
-                  {isLoading ? (
-                    <Loader2 className="w-5 h-5 animate-spin" />
-                  ) : (
-                    <>
-                      Começar a explorar
-                      <Sparkles className="w-5 h-5" />
-                    </>
-                  )}
+                  Continuar <ArrowRight className="w-5 h-5" />
                 </span>
               </button>
             )}
           </div>
+        </form>
 
-        </div>
+        {/* Prévia no computador: fixa à direita */}
+        <aside className="hidden lg:block pt-2 pb-10">
+          <LivePreview profile={previewProfile} className="sticky top-24" frameClassName="max-h-[calc(100dvh-9rem)]" label="Assim os outros vão te ver" />
+        </aside>
       </div>
     </div>
   );

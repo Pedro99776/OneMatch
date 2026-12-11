@@ -62,6 +62,14 @@ class TestMessageHistory:
 # WebSocket
 # ---------------------------------------------------------------------------
 
+async def _recv(comm, timeout=1):
+    """Próxima mensagem do socket, pulando os avisos de presença."""
+    while True:
+        data = await comm.receive_json_from(timeout=timeout)
+        if data.get('type') != 'presence':
+            return data
+
+
 def _communicator(match_id, user):
     comm = WebsocketCommunicator(URLRouter(websocket_urlpatterns), f'/ws/chat/{match_id}/')
     comm.scope['user'] = user
@@ -106,8 +114,8 @@ class TestChatConsumer:
         assert ok_a and ok_b
 
         await a.send_json_to({'type': 'chat_message', 'message': '  Oi!  ', 'client_id': 'tmp-1'})
-        mine = await a.receive_json_from()
-        theirs = await b.receive_json_from()
+        mine = await _recv(a)
+        theirs = await _recv(b)
         assert mine['message'] == 'Oi!' and mine['client_id'] == 'tmp-1'
         assert theirs['message'] == 'Oi!' and theirs['client_id'] is None
         assert mine['msg_id'] == theirs['msg_id']
@@ -126,7 +134,7 @@ class TestChatConsumer:
         await sync_to_async(Profile.objects.filter(user=woman).update)(push_show_preview=False)
         a, _ = await self._connect(match.id, man)
         await a.send_json_to({'type': 'chat_message', 'message': 'Segredo', 'client_id': 'x'})
-        await a.receive_json_from()
+        await _recv(a)
         await a.disconnect()
         assert len(pushes) == 1
         assert pushes[0]['user_id'] == woman.id
@@ -142,7 +150,7 @@ class TestChatConsumer:
 
         a, _ = await self._connect(match.id, man)
         await a.send_json_to({'type': 'chat_message', 'message': 'Oi, tudo bem?', 'client_id': 'n-1'})
-        mine = await a.receive_json_from()
+        mine = await _recv(a)
         event = await notif.receive_json_from(timeout=2)
         assert event['type'] == 'new_message' and event['match_id'] == match.id
         msg = event['message']
@@ -151,6 +159,27 @@ class TestChatConsumer:
         assert len(pushes) == 1
         await a.disconnect()
         await notif.disconnect()
+
+    async def test_presence_is_live(self, couple, pushes):
+        from asgiref.sync import sync_to_async
+        man, woman = couple
+        match = await sync_to_async(_match)(man, woman)
+        a, _ = await self._connect(match.id, man)
+        # Entrou sozinho: a outra pessoa não está na conversa
+        assert await a.receive_json_from() == {'type': 'presence', 'user_id': woman.id, 'present': False}
+        b, _ = await self._connect(match.id, woman)
+        # Quem chega vê que o outro já está; quem estava é avisado da chegada
+        assert await b.receive_json_from() == {'type': 'presence', 'user_id': man.id, 'present': True}
+        assert await a.receive_json_from() == {'type': 'presence', 'user_id': woman.id, 'present': True}
+        # Segunda conexão da mesma pessoa saindo não a tira da conversa
+        b2, _ = await self._connect(match.id, woman)
+        await b2.receive_json_from()
+        await a.receive_json_from()
+        await b2.disconnect()
+        assert await a.receive_nothing(timeout=0.3)
+        await b.disconnect()
+        assert await a.receive_json_from() == {'type': 'presence', 'user_id': woman.id, 'present': False}
+        await a.disconnect()
 
     async def test_present_recipient_gets_no_notification_copy(self, couple, pushes):
         from asgiref.sync import sync_to_async
@@ -162,8 +191,8 @@ class TestChatConsumer:
         a, _ = await self._connect(match.id, man)
         b, _ = await self._connect(match.id, woman)
         await a.send_json_to({'type': 'chat_message', 'message': 'Oi', 'client_id': 'n-2'})
-        await a.receive_json_from()
-        await b.receive_json_from()
+        await _recv(a)
+        await _recv(b)
         assert await notif.receive_nothing(timeout=0.5)
         assert pushes == []
         for c in (a, b, notif):
@@ -176,18 +205,18 @@ class TestChatConsumer:
         a, _ = await self._connect(match.id, man)
 
         await a.send_json_to({'type': 'chat_message', 'message': 'x' * 2001, 'client_id': 'long'})
-        err = await a.receive_json_from()
+        err = await _recv(a)
         assert err['type'] == 'error' and err['code'] == 'too_long' and err['client_id'] == 'long'
 
         for i in range(15):
             await a.send_json_to({'type': 'chat_message', 'message': f'm{i}'})
-            await a.receive_json_from()
+            await _recv(a)
         await a.send_json_to({'type': 'chat_message', 'message': 'demais', 'client_id': 'r'})
-        err = await a.receive_json_from()
+        err = await _recv(a)
         assert err['code'] == 'rate_limited'
 
         await a.send_to(text_data='não é json')
-        err = await a.receive_json_from()
+        err = await _recv(a)
         assert err['code'] == 'invalid_payload'
         await a.disconnect()
 
@@ -200,18 +229,18 @@ class TestChatConsumer:
         assert await sync_to_async(presence.is_present)(match.id, man.id)
 
         await a.send_json_to({'type': 'ping'})
-        assert (await a.receive_json_from())['type'] == 'pong'
+        assert (await _recv(a))['type'] == 'pong'
 
         await a.send_json_to({'type': 'reaction', 'message_id': msg.id, 'emoji': '🔥'})
-        event = await a.receive_json_from()
+        event = await _recv(a)
         assert event == {'type': 'reaction', 'message_id': msg.id, 'user_id': man.id, 'emoji': '🔥'}
         assert await sync_to_async(MessageReaction.objects.filter(message=msg, emoji='🔥').exists)()
 
         await a.send_json_to({'type': 'reaction', 'message_id': msg.id, 'emoji': '💩'})
-        assert (await a.receive_json_from())['code'] == 'invalid_reaction'
+        assert (await _recv(a))['code'] == 'invalid_reaction'
 
         await a.send_json_to({'type': 'reaction', 'message_id': msg.id, 'emoji': None})
-        await a.receive_json_from()
+        await _recv(a)
         assert not await sync_to_async(MessageReaction.objects.filter(message=msg).exists)()
 
         await a.disconnect()
@@ -229,7 +258,7 @@ class TestChatConsumer:
         refreshed = await sync_to_async(Match.objects.select_related('user_1', 'user_2').get)(pk=match.id)
         await sync_to_async(notify_match_ended)(refreshed, man)
 
-        event = await b.receive_json_from()
+        event = await _recv(b)
         assert event['type'] == 'match_ended' and event['ended_by'] == man.id
         output = await b.receive_output()
         assert output['type'] == 'websocket.close'

@@ -1,0 +1,66 @@
+/* Página inicial e telas de entrada. Movimento só quando algo muda de estado. */
+
+/* Entrada única do destaque */
+.lp-enter {
+  animation: lp-enter 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes lp-enter {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Cartão de perfil que inclina com o mouse (o JS só liga com mouse) */
+.lp-tilt {
+  transition: transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transform-style: preserve-3d;
+  will-change: transform;
+}
+
+.lp-tilt.is-tilting {
+  transition: transform 0.12s linear;
+}
+
+/* Como funciona: a linha se desenha uma vez, trecho a trecho */
+.lp-seg line {
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.lp-seg .lp-track {
+  stroke: rgb(var(--line) / 0.15);
+}
+
+.lp-seg .lp-draw {
+  stroke: rgb(var(--act-500));
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  transition: stroke-dashoffset 0.55s linear var(--d, 0s);
+}
+
+.lp-steps.is-drawn .lp-draw {
+  stroke-dashoffset: 0;
+}
+
+.lp-dot {
+  background: rgb(var(--surface-2));
+  box-shadow: 0 0 0 4px rgb(var(--canvas)), inset 0 0 0 1px rgb(var(--line) / 0.25);
+  transition: background-color 0.25s ease var(--d, 0s), box-shadow 0.25s ease var(--d, 0s);
+}
+
+.lp-steps.is-drawn .lp-dot {
+  background: rgb(var(--act-500));
+  box-shadow: 0 0 0 4px rgb(var(--canvas)), inset 0 0 0 1px rgb(var(--act-500));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lp-enter { animation: none; }
+  .lp-tilt,
+  .lp-tilt.is-tilting { transition: none; transform: none !important; }
+  .lp-seg .lp-draw { stroke-dashoffset: 0; transition: none; }
+  .lp-dot {
+    transition: none;
+    background: rgb(var(--act-500));
+    box-shadow: 0 0 0 4px rgb(var(--canvas)), inset 0 0 0 1px rgb(var(--act-500));
+  }
+}

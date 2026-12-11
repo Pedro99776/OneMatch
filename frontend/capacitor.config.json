@@ -9,13 +9,13 @@
   "plugins": {
     "SplashScreen": {
       "launchShowDuration": 2000,
-      "backgroundColor": "#0b0a10",
+      "backgroundColor": "#5a1530",
       "showSpinner": false,
       "androidScaleType": "CENTER_CROP"
     },
     "StatusBar": {
       "style": "DARK",
-      "backgroundColor": "#0b0a10"
+      "backgroundColor": "#5a1530"
     },
     "Keyboard": {
       "resize": "body",

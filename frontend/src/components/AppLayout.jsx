@@ -1,9 +1,8 @@
-import { useEffect, useRef } from 'react';
-import { NavLink } from 'react-router-dom';
-import { useAuth } from '../contexts/AuthContext';
+import { useEffect, useRef, useState } from 'react';
+import { NavLink, useLocation } from 'react-router-dom';
 import { useToast } from '../contexts/ToastContext';
-import { chatCache, prefetchChat } from '../services/chatCache';
 import { onNotification } from '../services/notifications';
+import { haptic } from '../services/haptics';
 import NavSidebar from './NavSidebar';
 import BrandMark from './BrandMark';
 import NavIcon from './nav/NavIcon';
@@ -14,23 +13,39 @@ const WIDTHS = {
   wide: 'max-w-[1100px]',
 };
 
+// Cada tela monta o próprio layout: o traço da aba ativa lembra onde estava
+// para deslizar da aba anterior até a nova.
+let lastTabIndex = -1;
+
+function useSlidingIndex(activeIndex) {
+  const [shown, setShown] = useState(lastTabIndex >= 0 ? lastTabIndex : activeIndex);
+  useEffect(() => {
+    lastTabIndex = activeIndex;
+    if (shown === activeIndex) return undefined;
+    // Dois quadros: o traço aparece na posição antiga antes de deslizar
+    let second;
+    const first = requestAnimationFrame(() => {
+      second = requestAnimationFrame(() => setShown(activeIndex));
+    });
+    return () => { cancelAnimationFrame(first); cancelAnimationFrame(second); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeIndex]);
+  return shown;
+}
+
 /**
  * Estrutura das telas logadas.
  * - Celular: cabeçalho com a marca (e uma ação opcional à direita) e barra inferior.
  * - Computador/tablet: barra lateral; a ação do cabeçalho fica no topo à direita.
  */
 export default function AppLayout({ children, disableScroll = false, headerAction = null, width = 'narrow' }) {
-  const { profile } = useAuth();
   const toast = useToast();
   const toastRef = useRef(toast);
   toastRef.current = toast;
   const navItems = useNavItems();
-  const hasMatch = !!profile?.has_active_match;
-
-  // Com match ativo, deixa a conversa guardada: o chat abre na hora
-  useEffect(() => {
-    if (hasMatch && !chatCache.match) prefetchChat();
-  }, [hasMatch]);
+  const { pathname } = useLocation();
+  const activeIndex = navItems.findIndex((item) => !item.locked && pathname.startsWith(item.to));
+  const indicatorIndex = useSlidingIndex(activeIndex);
 
   // Mensagem nova enquanto a pessoa está em outra tela
   useEffect(() => onNotification((data) => {
@@ -46,7 +61,7 @@ export default function AppLayout({ children, disableScroll = false, headerActio
       <div className="flex-1 flex flex-col min-w-0 h-full">
         {/* Cabeçalho (celular) */}
         <header
-          className="md:hidden grid grid-cols-[48px_1fr_48px] items-center px-4 pb-3 border-b border-[rgba(139,92,246,0.15)] bg-canvas flex-shrink-0 z-10"
+          className="md:hidden grid grid-cols-[48px_1fr_48px] items-center px-4 pb-3 border-b border-line/10 bg-canvas flex-shrink-0 z-10"
           style={{ paddingTop: 'calc(var(--sat) + 12px)' }}
         >
           <span />
@@ -67,10 +82,24 @@ export default function AppLayout({ children, disableScroll = false, headerActio
 
         {/* Barra inferior (celular) */}
         <nav
-          className="md:hidden flex items-stretch justify-around px-2 pt-2 border-t border-[rgba(139,92,246,0.15)] bg-surface flex-shrink-0 z-10"
+          className="md:hidden relative flex items-stretch justify-around px-2 pt-2 border-t border-line/10 bg-surface flex-shrink-0 z-10"
           style={{ paddingBottom: 'calc(var(--sab) + 8px)' }}
           aria-label="Navegação principal"
         >
+          {/* Traço da aba ativa: desliza de uma aba para a outra */}
+          <div className="absolute left-2 right-2 -top-px h-[3px] pointer-events-none" aria-hidden="true">
+            <div
+              className={`h-full flex justify-center transition-[transform,opacity] duration-[260ms] ${indicatorIndex < 0 ? 'opacity-0' : 'opacity-100'}`}
+              style={{
+                width: `${100 / navItems.length}%`,
+                transform: `translateX(${Math.max(indicatorIndex, 0) * 100}%)`,
+                transitionTimingFunction: 'cubic-bezier(0.2, 0.8, 0.2, 1)',
+              }}
+            >
+              <span className="block h-full w-6 rounded-full bg-act-500" />
+            </div>
+          </div>
+
           {navItems.map((item) => (item.locked ? (
             <button
               key={item.to}
@@ -78,19 +107,20 @@ export default function AppLayout({ children, disableScroll = false, headerActio
               onClick={() => toast.info(item.lockedReason, { id: `locked-${item.to}` })}
               aria-disabled="true"
               aria-label={`${item.label} (${item.lockedHint.toLowerCase()})`}
-              className="flex-1 flex flex-col items-center gap-1 py-1.5 rounded-xl text-gray-500 active:bg-fg/5 transition-colors"
+              className="flex-1 min-w-0 flex flex-col items-center gap-1 py-1.5 rounded-xl text-gray-500 active:bg-fg/5 transition-colors"
             >
               <NavIcon item={item} />
               <span className="text-[11px] font-medium leading-none">{item.label}</span>
-              <span className="text-[9px] leading-none text-gray-500/80">{item.lockedHint}</span>
+              <span className="max-w-full px-1 truncate text-[10px] leading-none text-gray-500">{item.lockedHint}</span>
             </button>
           ) : (
             <NavLink
               key={item.to}
               to={item.to}
+              onClick={() => { if (!pathname.startsWith(item.to)) haptic.light(); }}
               className={({ isActive }) =>
-                `flex-1 flex flex-col items-center gap-1 py-1.5 rounded-xl transition-colors relative ${
-                  isActive ? 'text-purple-400' : 'text-gray-500 active:bg-fg/5'
+                `flex-1 min-w-0 flex flex-col items-center gap-1 py-1.5 rounded-xl transition-colors ${
+                  isActive ? 'text-act-400' : 'text-gray-500 active:bg-fg/5'
                 }`
               }
             >
@@ -98,7 +128,6 @@ export default function AppLayout({ children, disableScroll = false, headerActio
                 <>
                   <NavIcon item={item} active={isActive} />
                   <span className="text-[11px] font-medium leading-none">{item.label}</span>
-                  <span className={`h-1 w-6 rounded-full mt-0.5 ${isActive ? 'gradient-bg' : 'bg-transparent'}`} />
                 </>
               )}
             </NavLink>

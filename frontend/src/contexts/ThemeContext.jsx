@@ -1,9 +1,21 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import { flushSync } from 'react-dom';
 import { Capacitor } from '@capacitor/core';
 import { StatusBar, Style } from '@capacitor/status-bar';
 
 // Mesmas cores de --canvas no index.css
-const CANVAS = { dark: '#0b0a10', light: '#f6f6fa' };
+const CANVAS = { dark: '#141014', light: '#f7f3f1' };
+const STORAGE_KEY = 'onematch-theme-v2';
+const MODES = ['system', 'light', 'dark'];
+
+const lightQuery = () => (typeof window !== 'undefined' && window.matchMedia
+  ? window.matchMedia('(prefers-color-scheme: light)')
+  : null);
+
+/** Tema do aparelho agora ('light' ou 'dark'). */
+function systemTheme() {
+  return lightQuery()?.matches ? 'light' : 'dark';
+}
 
 /** Barra do navegador (theme-color) e barra de status do Android seguem o tema. */
 function syncSystemBars(theme) {
@@ -18,43 +30,67 @@ function syncSystemBars(theme) {
 
 const ThemeContext = createContext();
 
+/**
+ * mode: o que a pessoa escolheu ('system', 'light' ou 'dark'; padrão 'system').
+ * theme: o tema aplicado de fato ('light' ou 'dark').
+ */
 export function ThemeProvider({ children }) {
-  const [theme, setTheme] = useState(() => {
-    const saved = localStorage.getItem('onematch-theme-v2');
-    if (saved) return saved;
-    // Padrão do app atual é 'dark'
-    return 'dark';
+  const [mode, setModeState] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (MODES.includes(saved)) return saved;
+    } catch { /* sem localStorage */ }
+    return 'system';
   });
+  const [deviceTheme, setDeviceTheme] = useState(systemTheme);
+
+  // Acompanha o tema do aparelho (só importa no modo 'system')
+  useEffect(() => {
+    const query = lightQuery();
+    if (!query) return undefined;
+    const onChange = () => setDeviceTheme(query.matches ? 'light' : 'dark');
+    onChange();
+    query.addEventListener?.('change', onChange);
+    return () => query.removeEventListener?.('change', onChange);
+  }, []);
+
+  const theme = mode === 'system' ? deviceTheme : mode;
 
   useEffect(() => {
-    // Sincroniza a classe do tema no root element (html)
     document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem('onematch-theme-v2', theme);
     syncSystemBars(theme);
   }, [theme]);
 
-  // Função para mudar de tema com suporte à transição circular
-  const toggleTheme = (x, y) => {
-    const newTheme = theme === 'dark' ? 'light' : 'dark';
+  useEffect(() => {
+    try { localStorage.setItem(STORAGE_KEY, mode); } catch { /* sem localStorage */ }
+  }, [mode]);
 
-    // Se a API não for suportada (navegadores antigos), só muda
-    if (!document.startViewTransition) {
-      setTheme(newTheme);
+  /** Troca o modo; com x/y, o novo tema se abre em círculo a partir do toque. */
+  const setMode = useCallback((next, x, y) => {
+    if (!MODES.includes(next)) return;
+    const nextTheme = next === 'system' ? systemTheme() : next;
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    // Sem mudança visível, ou navegador sem a API: só troca
+    if (nextTheme === theme || !document.startViewTransition || reduce || x == null) {
+      setModeState(next);
       return;
     }
-
-    // Configura o ponto de origem do clique no CSS (variáveis usadas pelo clip-path)
     document.documentElement.style.setProperty('--click-x', `${x}px`);
     document.documentElement.style.setProperty('--click-y', `${y}px`);
-
-    // Inicia a transição
+    // O tema novo precisa estar no DOM quando a função retorna
     document.startViewTransition(() => {
-      setTheme(newTheme);
+      document.documentElement.setAttribute('data-theme', nextTheme);
+      flushSync(() => setModeState(next));
     });
-  };
+  }, [theme]);
+
+  // Compatível com o uso antigo: alterna entre claro e escuro
+  const toggleTheme = useCallback((x, y) => {
+    setMode(theme === 'dark' ? 'light' : 'dark', x, y);
+  }, [setMode, theme]);
 
   return (
-    <ThemeContext.Provider value={{ theme, toggleTheme }}>
+    <ThemeContext.Provider value={{ theme, mode, setMode, toggleTheme }}>
       {children}
     </ThemeContext.Provider>
   );

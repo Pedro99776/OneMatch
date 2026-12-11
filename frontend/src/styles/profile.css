@@ -1,0 +1,52 @@
+/* Criar perfil e Meu perfil. Movimento só quando algo muda de estado. */
+
+/* Troca de tela no criar perfil: o conteúdo entra deslizando 24px */
+.ob-step {
+  animation: ob-step-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.ob-step.is-back {
+  animation-name: ob-step-back;
+}
+
+@keyframes ob-step-in {
+  from { opacity: 0; transform: translateX(24px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes ob-step-back {
+  from { opacity: 0; transform: translateX(-24px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Foto recém-adicionada "assenta" na grade */
+.ob-settle {
+  animation: ob-settle 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes ob-settle {
+  from { transform: scale(0.96); opacity: 0.6; }
+  to { transform: none; opacity: 1; }
+}
+
+/* Linha de progresso no topo */
+.ob-progress {
+  transition: transform 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  transform-origin: left center;
+}
+
+/* Anel de perfil completo em volta da foto */
+.pf-ring {
+  transition: stroke-dashoffset 600ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ob-step,
+  .ob-settle {
+    animation: none;
+  }
+  .ob-progress,
+  .pf-ring {
+    transition: none;
+  }
+}

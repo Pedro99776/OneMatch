@@ -1,37 +1,41 @@
-import { Moon, Sun } from 'lucide-react';
+import { Moon, Sun, SunMoon } from 'lucide-react';
 import { useTheme } from '../contexts/ThemeContext';
 
-export default function ThemeToggle() {
-  const { theme, toggleTheme } = useTheme();
+const OPTIONS = [
+  { mode: 'light', icon: Sun, label: 'Claro' },
+  { mode: 'system', icon: SunMoon, label: 'Seguir o sistema' },
+  { mode: 'dark', icon: Moon, label: 'Escuro' },
+];
 
-  const handleToggle = (e) => {
-    // Captura as coordenadas do clique no DOM
-    const x = e.clientX;
-    const y = e.clientY;
-    toggleTheme(x, y);
-  };
-
-  const isDark = theme === 'dark';
+/** Escolha do tema em três opções: claro, seguir o sistema e escuro. */
+export default function ThemeToggle({ className = '' }) {
+  const { mode, setMode } = useTheme();
 
   return (
-    <button
-      type="button"
-      onClick={handleToggle}
-      className="relative inline-flex h-8 w-14 items-center rounded-full transition-colors duration-300 focus:outline-none focus:ring-2 focus:ring-purple-500 focus:ring-offset-2 focus:ring-offset-bg-primary"
-      style={{ backgroundColor: isDark ? 'var(--color-purple-600)' : '#d1d5db' }}
-      aria-label="Toggle theme"
+    <div
+      role="radiogroup"
+      aria-label="Tema"
+      className={`inline-flex items-center gap-0.5 p-0.5 rounded-full bg-surface-sunken border border-line/10 flex-shrink-0 ${className}`}
     >
-      <span
-        className={`inline-block h-6 w-6 transform rounded-full bg-white shadow-md transition-transform duration-300 ease-in-out flex items-center justify-center ${
-          isDark ? 'translate-x-7' : 'translate-x-1'
-        }`}
-      >
-        {isDark ? (
-          <Moon className="w-3.5 h-3.5 text-purple-600" />
-        ) : (
-          <Sun className="w-3.5 h-3.5 text-amber-500" />
-        )}
-      </span>
-    </button>
+      {OPTIONS.map(({ mode: value, icon: Icon, label }) => {
+        const active = mode === value;
+        return (
+          <button
+            key={value}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            aria-label={label}
+            title={label}
+            onClick={(e) => setMode(value, e.clientX, e.clientY)}
+            className={`w-9 h-8 rounded-full flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-act-500/40 ${
+              active ? 'bg-surface text-act-400 shadow-sm' : 'text-gray-500 hover:text-gray-300'
+            }`}
+          >
+            <Icon className="w-4 h-4" strokeWidth={2} />
+          </button>
+        );
+      })}
+    </div>
   );
 }
