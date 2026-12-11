@@ -22,6 +22,10 @@ COPY . /app/
 # Coletar arquivos estáticos (necessário para o Django Admin funcionar)
 RUN python manage.py collectstatic --noinput 2>/dev/null || true
 
+# Roda sem privilégios de root: limita o estrago se o processo for comprometido
+RUN useradd --create-home --uid 1000 app && chown -R app:app /app
+USER app
+
 # O Cloud Run expõe a aplicação na porta especificada pela variável de ambiente $PORT (geralmente 8080)
 EXPOSE 8080
 

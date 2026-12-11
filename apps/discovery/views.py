@@ -1,181 +1,179 @@
-from rest_framework import generics, permissions
-from django.db.models import Q, F
-from django.db.models.functions import ACos, Cos, Radians, Sin
-from apps.accounts.models import Profile
-from apps.accounts.serializers import ProfileSerializer
-from django.utils import timezone
+import math
 from datetime import timedelta
-from apps.matching.models import Like, Pass
+
+from django.db.models import F, Q, Value
+from django.db.models.functions import ACos, Cos, Greatest, Least, Radians, Sin
+from django.utils import timezone
+from rest_framework import permissions
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from apps.accounts.models import Profile
+from apps.accounts.serializers import PublicProfileSerializer
+from apps.matching.models import Like, Match, Pass
+from apps.matching.rules import REENCOUNTER_COOLDOWN
+from apps.matching.services import expire_due_match_for
+from apps.safety.services import hidden_user_ids
+
+BATCH_SIZE = 20
+PASS_COOLDOWN = timedelta(days=90)
+MAX_EXCLUDE_IDS = 200
 
 
-class SwipeFeedView(generics.ListAPIView):
+def _parse_exclude(raw):
+    """IDs que o app já mostrou nesta sessão (?exclude=1,2,3), para não repetir."""
+    ids = set()
+    for part in (raw or '').split(',')[:MAX_EXCLUDE_IDS]:
+        part = part.strip()
+        if part.isdigit():
+            ids.add(int(part))
+    return ids
+
+
+def _recent_match_partner_ids(user):
+    """Parceiros de matches encerrados que ainda estão na carência de reencontro."""
+    now = timezone.now()
+    ids = set()
+    for status, cooldown in REENCOUNTER_COOLDOWN.items():
+        ended = Match.objects.filter(
+            Q(user_1=user) | Q(user_2=user), status=status, unmatched_at__gte=now - cooldown,
+        ).values_list('user_1_id', 'user_2_id')
+        for a, b in ended:
+            ids.add(b if a == user.id else a)
+    return ids
+
+
+class SwipeFeedView(APIView):
     """
-    Retorna perfis para o feed de descoberta (estilo Swipe).
-    
-    Regras de filtragem:
-    1. Usuário com match ativo → feed vazio (não pode explorar)
-    2. Exclui o próprio usuário
-    3. Exclui quem já recebeu like deste usuário
-    4. Exclui perfis com match ativo (evita aparecer para alguém indisponível)
-    5. Filtro de compatibilidade bidirecional de gênero:
-       - Se busco Mulheres (F), só mostro mulheres que buscam Homens (M) ou Todos (A)
-       - Se busco Homens (M), só mostro homens que buscam Mulheres (F) ou Todos (A)
-       - Se busco Todos (A), só mostro quem aceita o meu gênero ou busca Todos
+    Perfis para o feed de descoberta.
 
-    Filtro geográfico:
-    - Desabilitado no MVP para não limitar o feed com poucos usuários.
-    - Para ativar no futuro, descomentar o bloco `# GEO_FILTER` abaixo.
+    Resposta: {"results": [...], "relaxed_filters": bool, "paused": bool}
+      - relaxed_filters: nenhum perfil passou nos filtros de idade, distância e
+        avançados; os resultados respeitam só gênero (o app avisa a pessoa).
+      - paused: a própria pessoa está em modo pausa e não vê o feed.
+
+    Nunca aparecem: a própria pessoa, quem tem match ativo, quem está em pausa,
+    contas desativadas, bloqueios (nos dois sentidos), likes pendentes que eu
+    dei, passes dos últimos 90 dias, ex-matches na carência de reencontro e os
+    IDs já mostrados nesta sessão (?exclude=).
+
+    A ordem ainda é aleatória: o ranking por pontos ainda não foi feito.
     """
-    serializer_class = ProfileSerializer
     permission_classes = (permissions.IsAuthenticated,)
-    
-    def get_queryset(self):
-        user = self.request.user
 
-        # — Regra 1: Usuário com match ativo não pode explorar
-        if hasattr(user, 'profile') and user.profile.has_active_match:
-            return Profile.objects.none()
+    def get(self, request):
+        user = request.user
+        expire_due_match_for(user)
+        my_profile = Profile.objects.filter(user=user).first()
 
-        # — Regra 2/3: Usuários que já receberam like
-        liked_user_ids = Like.objects.filter(
-            from_user=user
-        ).values_list('to_user_id', flat=True)
-        
-        # Passes nos últimos 90 dias
-        cutoff_date = timezone.now() - timedelta(days=90)
-        passed_user_ids = Pass.objects.filter(
-            from_user=user,
-            created_at__gte=cutoff_date
-        ).values_list('to_user_id', flat=True)
+        empty = {'results': [], 'relaxed_filters': False, 'paused': False}
+        if my_profile is None or my_profile.has_active_match:
+            return Response(empty)
+        if my_profile.is_paused:
+            return Response({**empty, 'paused': True})
 
-        # — Regra 4/5: Filtro base + perfis com match ativo excluídos
-        base_queryset = Profile.objects.filter(
-            display_name__gt='',          # Só perfis com setup completo
-            has_active_match=False,        # PROTEÇÃO PRINCIPAL: exclui quem já tem match
-        ).exclude(
-            user=user                      # Exclui o próprio usuário
-        ).exclude(
-            user_id__in=liked_user_ids     # Exclui quem já recebeu like
-        ).exclude(
-            user_id__in=passed_user_ids    # Exclui passes recentes
-        )
+        base = self._base_queryset(user, request.query_params.get('exclude'))
+        base = self._gender_filter(base, my_profile)
 
-        queryset = base_queryset
-
-        # — Filtro bidirecional de gênero e preferências
-        my_gender = getattr(getattr(user, 'profile', None), 'gender', '')
-        looking_for = getattr(getattr(user, 'profile', None), 'looking_for', 'A')
-
-        if looking_for != 'A':
-            # Filtro no gênero do outro: só mostro o gênero que busco
-            queryset = queryset.filter(gender=looking_for)
-
-        # Filtro bidirecional: o outro deve também aceitar o meu gênero
-        if my_gender:
-            queryset = queryset.filter(
-                Q(looking_for=my_gender) | Q(looking_for='A')
-            )
-
-        # — Filtros de Idade (Bidirecional)
-        if user.date_of_birth:
-            today = timezone.now().date()
-            # Calcula minha idade
-            my_age = today.year - user.date_of_birth.year - ((today.month, today.day) < (user.date_of_birth.month, user.date_of_birth.day))
-            
-            # Filtro 1: O outro me aceita (minha idade está dentro da preferência do outro)
-            queryset = queryset.filter(
-                min_age_preference__lte=my_age,
-                max_age_preference__gte=my_age
-            )
-
-        # Filtro 2: Eu aceito o outro (a data de nascimento do outro está na minha faixa)
-        my_profile = getattr(user, 'profile', None)
-        if my_profile:
-            min_age = my_profile.min_age_preference
-            max_age = my_profile.max_age_preference
-            
-            today = timezone.now().date()
-            try:
-                min_birth_date = today.replace(year=today.year - max_age - 1) + timedelta(days=1)
-            except ValueError:
-                min_birth_date = today.replace(year=today.year - max_age - 1, day=28) + timedelta(days=1)
-                
-            try:
-                max_birth_date = today.replace(year=today.year - min_age)
-            except ValueError:
-                max_birth_date = today.replace(year=today.year - min_age, day=28)
-                
-            queryset = queryset.filter(
-                user__date_of_birth__gte=min_birth_date,
-                user__date_of_birth__lte=max_birth_date
-            )
-            
-        # — Novos Filtros Opcionais
-        if my_profile:
-            if my_profile.filter_min_height:
-                queryset = queryset.filter(
-                    Q(height_cm__gte=my_profile.filter_min_height) | Q(height_cm__isnull=True)
-                )
-            if my_profile.filter_max_height:
-                queryset = queryset.filter(
-                    Q(height_cm__lte=my_profile.filter_max_height) | Q(height_cm__isnull=True)
-                )
-            if my_profile.filter_education:
-                queryset = queryset.filter(
-                    Q(education__in=my_profile.filter_education) | Q(education='')
-                )
-            if my_profile.filter_religion:
-                queryset = queryset.filter(
-                    Q(religion__in=my_profile.filter_religion) | Q(religion='')
-                )
-            if my_profile.filter_politics:
-                queryset = queryset.filter(
-                    Q(politics__in=my_profile.filter_politics) | Q(politics='')
-                )
-
-        # ─── HA VERSINE FILTER (MVP) ───────────────────────────
-        # NOTA: Para milhares de usuários numa mesma região, esta fórmula pode ficar lenta
-        # por recalcular a distância em cada linha (Full Table Scan sem índice espacial).
-        # ESCALABILIDADE: Quando tiver tração, habilite a extensão PostGIS no Supabase,
-        # altere lat/lon para um PointField e use `distance__lte` nativo do GeoDjango.
-        
-        user_lat = getattr(my_profile, 'latitude', None)
-        user_lon = getattr(my_profile, 'longitude', None)
-        user_max_dist = getattr(my_profile, 'max_distance_km', 50)
-        
-        if user_lat is not None and user_lon is not None:
-            import math
-            lat_delta = user_max_dist / 111.0
-            lon_delta = user_max_dist / (111.0 * abs(math.cos(math.radians(user_lat))))
-            
-            queryset = queryset.filter(
-                latitude__gte=user_lat - lat_delta,
-                latitude__lte=user_lat + lat_delta,
-                longitude__gte=user_lon - lon_delta,
-                longitude__lte=user_lon + lon_delta
-            )
-            
-            queryset = queryset.annotate(
-                distance=ACos(
-                    Cos(Radians(user_lat)) * Cos(Radians(F('latitude'))) *
-                    Cos(Radians(F('longitude')) - Radians(user_lon)) +
-                    Sin(Radians(user_lat)) * Sin(Radians(F('latitude')))
-                ) * 6371.0
-            ).filter(distance__lte=user_max_dist)
-        # ────────────────────────────────────────────────────────────────
-
-        # Fallback se os filtros rígidos (idade, opções avançadas, distância) deixarem o feed vazio
-        results = list(queryset.prefetch_related('photos', 'prompts').order_by('?')[:20])
+        strict = self._preference_filters(base, user, my_profile)
+        results = list(strict.select_related('user').prefetch_related('photos', 'prompts').order_by('?')[:BATCH_SIZE])
+        relaxed = False
 
         if not results:
-            # Retornamos apenas com os filtros base e de gênero (que consideramos inegociável)
-            fallback_qs = base_queryset
-            if looking_for != 'A':
-                fallback_qs = fallback_qs.filter(gender=looking_for)
-            if my_gender:
-                fallback_qs = fallback_qs.filter(
-                    Q(looking_for=my_gender) | Q(looking_for='A')
-                )
-            results = list(fallback_qs.prefetch_related('photos', 'prompts').order_by('?')[:20])
+            # Gênero é inegociável; idade, distância e filtros avançados são relaxados
+            results = list(base.select_related('user').prefetch_related('photos', 'prompts').order_by('?')[:BATCH_SIZE])
+            relaxed = bool(results)
 
-        return results
+        data = PublicProfileSerializer(results, many=True, context={'request': request}).data
+        return Response({'results': data, 'relaxed_filters': relaxed, 'paused': False})
+
+    # ------------------------------------------------------------------
+
+    def _base_queryset(self, user, raw_exclude):
+        pending_likes = Like.objects.filter(from_user=user, is_active=True).values_list('to_user_id', flat=True)
+        recent_passes = Pass.objects.filter(
+            from_user=user, created_at__gte=timezone.now() - PASS_COOLDOWN
+        ).values_list('to_user_id', flat=True)
+
+        never_show = (
+            hidden_user_ids(user)
+            | _recent_match_partner_ids(user)
+            | _parse_exclude(raw_exclude)
+            | {user.id}
+        )
+
+        return (
+            Profile.objects.filter(
+                display_name__gt='',
+                has_active_match=False,
+                is_paused=False,
+                user__is_active=True,
+            )
+            .exclude(user_id__in=never_show)
+            .exclude(user_id__in=pending_likes)
+            .exclude(user_id__in=recent_passes)
+        )
+
+    def _gender_filter(self, qs, my_profile):
+        if my_profile.looking_for and my_profile.looking_for != 'A':
+            qs = qs.filter(gender=my_profile.looking_for)
+        if my_profile.gender:
+            qs = qs.filter(Q(looking_for=my_profile.gender) | Q(looking_for='A'))
+        return qs
+
+    def _preference_filters(self, qs, user, my_profile):
+        today = timezone.localdate()
+
+        # Idade bidirecional: o outro me aceita...
+        if user.date_of_birth:
+            my_age = today.year - user.date_of_birth.year - (
+                (today.month, today.day) < (user.date_of_birth.month, user.date_of_birth.day)
+            )
+            qs = qs.filter(min_age_preference__lte=my_age, max_age_preference__gte=my_age)
+
+        # ...e eu aceito o outro
+        min_age, max_age = my_profile.min_age_preference, my_profile.max_age_preference
+        try:
+            oldest_birth = today.replace(year=today.year - max_age - 1) + timedelta(days=1)
+        except ValueError:
+            oldest_birth = today.replace(year=today.year - max_age - 1, day=28) + timedelta(days=1)
+        try:
+            youngest_birth = today.replace(year=today.year - min_age)
+        except ValueError:
+            youngest_birth = today.replace(year=today.year - min_age, day=28)
+        qs = qs.filter(user__date_of_birth__gte=oldest_birth, user__date_of_birth__lte=youngest_birth)
+
+        # Filtros avançados: quem não preencheu o campo continua aparecendo
+        if my_profile.filter_min_height:
+            qs = qs.filter(Q(height_cm__gte=my_profile.filter_min_height) | Q(height_cm__isnull=True))
+        if my_profile.filter_max_height:
+            qs = qs.filter(Q(height_cm__lte=my_profile.filter_max_height) | Q(height_cm__isnull=True))
+        if my_profile.filter_education:
+            qs = qs.filter(Q(education__in=my_profile.filter_education) | Q(education=''))
+        if my_profile.filter_religion:
+            qs = qs.filter(Q(religion__in=my_profile.filter_religion) | Q(religion=''))
+        if my_profile.filter_politics:
+            qs = qs.filter(Q(politics__in=my_profile.filter_politics) | Q(politics=''))
+
+        # Distância: bounding box (barato) + Haversine (preciso).
+        # Escala: migrar para PostGIS quando houver muitos usuários na mesma região.
+        lat, lon, max_km = my_profile.latitude, my_profile.longitude, my_profile.max_distance_km
+        if lat is not None and lon is not None:
+            lat_delta = max_km / 111.0
+            lon_delta = max_km / (111.0 * max(abs(math.cos(math.radians(lat))), 0.01))
+            qs = qs.filter(
+                latitude__gte=lat - lat_delta, latitude__lte=lat + lat_delta,
+                longitude__gte=lon - lon_delta, longitude__lte=lon + lon_delta,
+            ).annotate(
+                # Least/Greatest: com coordenadas idênticas (ex.: duas pessoas no
+                # centro da mesma cidade) o arredondamento passa de 1.0 e o ACOS
+                # do Postgres dá erro, derrubando o feed inteiro.
+                distance=ACos(
+                    Least(Value(1.0), Greatest(Value(-1.0),
+                        Cos(Radians(lat)) * Cos(Radians(F('latitude'))) *
+                        Cos(Radians(F('longitude')) - Radians(lon)) +
+                        Sin(Radians(lat)) * Sin(Radians(F('latitude')))
+                    ))
+                ) * 6371.0
+            ).filter(distance__lte=max_km)
+        return qs

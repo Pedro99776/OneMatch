@@ -9,17 +9,27 @@ export default function LandingPage() {
   const navigate = useNavigate();
 
   useEffect(() => {
-    // Se for mobile, não mostra a landing page, vai direto pro login/register
+    // Se for mobile e não autenticado, vai direto pro login/register
+    if (loading) return; // espera o auth carregar antes de decidir
     const isMobile = window.Capacitor && window.Capacitor.isNativePlatform();
-    if (isMobile) {
+    if (isMobile && !isAuthenticated) {
       navigate('/login', { replace: true });
     } else {
       setIsVisible(true);
     }
-  }, [navigate]);
+  }, [navigate, loading, isAuthenticated]);
 
+  // Redireciona usuário autenticado para /discover (web e mobile)
+  // DEVE FICAR APÓS OS HOOKS PARA EVITAR ERRO DO REACT (Rendered fewer hooks)
   if (!loading && isAuthenticated) {
     return <Navigate to="/discover" replace />;
+  }
+
+  const isMobile = window.Capacitor && window.Capacitor.isNativePlatform();
+
+  // No mobile, enquanto carrega ou se for redirecionar para o login, esconde a tela da web
+  if (isMobile && (loading || !isAuthenticated)) {
+    return <div className="min-h-dvh bg-[#0a0a0f]" />;
   }
 
   return (
@@ -34,7 +44,7 @@ export default function LandingPage() {
       {/* Navbar Fixed */}
       <nav 
         className="fixed top-0 left-0 right-0 z-50 glass-strong border-b border-white/5 transition-all duration-300"
-        style={{ paddingTop: 'var(--sat)' }}
+        style={{ paddingTop: 'calc(var(--sat, env(safe-area-inset-top)) + 8px)', paddingBottom: '8px' }}
       >
         <div className="flex items-center justify-between px-6 py-4 max-w-7xl mx-auto">
           <div className="flex items-center gap-2.5">
@@ -55,7 +65,7 @@ export default function LandingPage() {
       {/* Hero */}
       <section 
         className="relative z-10 flex flex-col items-center text-center px-6 pb-24 max-w-4xl mx-auto"
-        style={{ paddingTop: 'calc(var(--sat) + 8rem)' }}
+        style={{ paddingTop: 'calc(var(--sat, env(safe-area-inset-top)) + 8rem)' }}
       >
         <div className={`transition-all duration-1000 ${isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-8'}`}>
           {/* Badge */}
@@ -188,7 +198,10 @@ export default function LandingPage() {
       </section>
 
       {/* Footer */}
-      <footer className="relative z-10 border-t border-[rgba(139,92,246,0.15)] py-8 px-6">
+      <footer 
+        className="relative z-10 border-t border-[rgba(139,92,246,0.15)] py-8 px-6"
+        style={{ paddingBottom: 'calc(var(--sab, env(safe-area-inset-bottom)) + 32px)' }}
+      >
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-2">
             <Heart className="w-5 h-5 text-red-400 fill-red-400" />

@@ -8,11 +8,11 @@ import ProtectedRoute from './components/ProtectedRoute';
 import LandingPage from './pages/LandingPage';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
+import ForgotPasswordPage from './pages/ForgotPasswordPage';
 import ProfileSetupPage from './pages/ProfileSetupPage';
 import DiscoveryPage from './pages/DiscoveryPage';
 import ChatPage from './pages/ChatPage';
 import ProfilePage from './pages/ProfilePage';
-import { initPushNotifications } from './services/pushNotifications';
 
 function BackButtonHandler() {
   const navigate = useNavigate();
@@ -21,19 +21,28 @@ function BackButtonHandler() {
   useEffect(() => {
     const handleBackButton = () => {
       // Verifica se há algum botão com a classe 'back-button-intercept' (modais abertos)
-      const interceptButton = document.querySelector('.back-button-intercept');
+      // A janela de cima é a última no DOM (as janelas abrem por portal no <body>)
+      const intercepts = document.querySelectorAll('.back-button-intercept');
+      const interceptButton = intercepts[intercepts.length - 1];
       if (interceptButton) {
         interceptButton.click();
         return;
       }
 
-      // Rotas principais onde o botão de voltar sai do app
-      const mainRoutes = ['/discover', '/chat', '/login', '/'];
-      
-      if (mainRoutes.includes(location.pathname)) {
+      // Telas-raiz: o gesto de voltar sai do app
+      const exitRoutes = ['/discover', '/login', '/'];
+      // Telas que sempre voltam para o feed (podem ter sido abertas por um
+      // push, sem tela anterior no histórico, e aí navigate(-1) fecharia o app)
+      const backToFeedRoutes = ['/chat', '/profile'];
+
+      if (exitRoutes.includes(location.pathname)) {
         CapacitorApp.exitApp();
-      } else {
+      } else if (backToFeedRoutes.includes(location.pathname)) {
+        navigate('/discover', { replace: true });
+      } else if (window.history.state?.idx > 0) {
         navigate(-1);
+      } else {
+        navigate('/discover', { replace: true });
       }
     };
 
@@ -48,10 +57,7 @@ function BackButtonHandler() {
 }
 
 export default function App() {
-  // Inicializa push notifications ao montar o app
-  useEffect(() => {
-    initPushNotifications();
-  }, []);
+  // Push notifications inicializadas no AuthContext ao logar
 
   return (
     <ThemeProvider>
@@ -64,6 +70,7 @@ export default function App() {
             <Route path="/" element={<LandingPage />} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
+            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
 
             {/* Protected Routes */}
             <Route

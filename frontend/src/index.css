@@ -549,3 +549,14 @@ input[type=range].custom-range::-webkit-slider-runnable-track {
   --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-via), var(--tw-gradient-to) !important;
 }
 
+
+/* Em telas de toque o :hover "gruda" no último elemento tocado. O transform que
+   ele aplica faz um position:fixed filho ficar preso ao elemento (janelas
+   presas dentro do cartão), então em toque o hover não move nada. */
+@media (hover: none) {
+  .card:hover,
+  .btn-primary:hover,
+  .btn-secondary:hover {
+    transform: none;
+  }
+}

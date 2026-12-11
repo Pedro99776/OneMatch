@@ -1,215 +1,300 @@
-from django.utils import timezone
+import logging
+
 from django.db import transaction
-from .models import Like, Match
+from django.db.models import Q
+from django.utils import timezone
+
+from apps.accounts.models import Profile
 from apps.chat.models import Conversation
+from .models import Like, Match
+
+logger = logging.getLogger(__name__)
+
+FREE_DAILY_LIKES = 10
+
+# Erro genérico: nunca revela por que o perfil não está disponível
+TARGET_UNAVAILABLE = {
+    "success": False,
+    "message": "Ops! Esse perfil não está mais disponível.",
+    "code": "target_unavailable",
+    "is_match": False,
+}
+
+
+def _genders_compatible(a: Profile, b: Profile) -> bool:
+    """Cada um precisa buscar o gênero do outro (ou 'Todos')."""
+    def accepts(seeker, other):
+        if not seeker.looking_for or seeker.looking_for == 'A':
+            return True
+        return seeker.looking_for == other.gender
+    return accepts(a, b) and accepts(b, a)
+
+
+def is_eligible_target(from_profile: Profile, to_profile: Profile) -> bool:
+    """
+    O alvo de um like precisa poder aparecer no feed de quem curte:
+    conta ativa, perfil completo, gêneros compatíveis, sem bloqueio entre os
+    dois e sem pausa. Idade e distância não entram aqui porque o feed pode
+    relaxar esses filtros quando fica vazio.
+    """
+    if not to_profile.user.is_active or not to_profile.display_name:
+        return False
+    if getattr(to_profile, 'is_paused', False):
+        return False
+    if not _genders_compatible(from_profile, to_profile):
+        return False
+    from apps.safety.services import is_blocked_between
+    return not is_blocked_between(from_profile.user_id, to_profile.user_id)
+
+
+def _today_start():
+    """Meia-noite no fuso do app (America/Sao_Paulo), não em UTC."""
+    return timezone.localtime().replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def _notify_match_created(match, from_user, to_user):
+    """WebSocket + push. Roda só depois do commit (fora da trava do banco)."""
+    try:
+        from asgiref.sync import async_to_sync
+        from channels.layers import get_channel_layer
+        channel_layer = get_channel_layer()
+        if channel_layer:
+            notification = {
+                'type': 'notification_message',
+                'message': {'type': 'match_created', 'match_id': match.id},
+            }
+            for user in (from_user, to_user):
+                async_to_sync(channel_layer.group_send)(f'user_notifications_{user.id}', notification)
+    except Exception as e:
+        logger.warning(f"Falha ao notificar match via WebSocket: {e}")
+
+    try:
+        from apps.notifications.services import send_push_to_user
+        push_data = {'type': 'match_created', 'match_id': str(match.id)}
+        for user, other in ((from_user, to_user), (to_user, from_user)):
+            other_name = other.profile.display_name or 'alguém'
+            send_push_to_user(
+                user, 'Novo Match! 💜',
+                f'Você e {other_name} deram match! Comece a conversar agora.',
+                data=push_data,
+            )
+    except Exception as e:
+        logger.warning(f"Falha ao enviar push de match: {e}")
 
 
 class MatchService:
     """Lógica core de negócio do Match Único e Limites (Monetização)"""
-    
+
     @staticmethod
-    def can_user_like(user) -> dict:
+    def can_user_like(user, profile=None) -> dict:
         """Verifica se o usuário pode dar like baseado no status do match e limites diários"""
-        if user.profile.has_active_match:
+        profile = profile or user.profile
+        if profile.has_active_match:
             return {
                 "allowed": False,
                 "reason": "Você já tem um match ativo. Desfaça-o primeiro para curtir novos perfis.",
                 "code": "has_active_match",
             }
-            
-        # Lógica de monetização (Limite diário para usuários gratuitos)
+
         if not user.is_premium:
-            today_start = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
-            likes_today = Like.objects.filter(from_user=user, created_at__gte=today_start).count()
-            
-            if likes_today >= 10:
+            likes_today = Like.objects.filter(from_user=user, created_at__gte=_today_start()).count()
+            if likes_today >= FREE_DAILY_LIKES:
                 return {
                     "allowed": False,
-                    "reason": "Você atingiu o limite de 10 likes por dia. Assine o plano Premium para curtidas ilimitadas!",
+                    "reason": f"Você atingiu o limite de {FREE_DAILY_LIKES} likes por dia. Volte amanhã!",
                     "code": "daily_limit",
                 }
-                
+
         return {"allowed": True, "reason": "", "code": None}
 
     @staticmethod
-    @transaction.atomic
-    def process_like(from_user, to_user, is_super_like=False) -> dict:
+    def process_like(from_user, to_user, is_super_like=False, comment='', comment_target='') -> dict:
         """
         Processa um like e verifica se gerou match.
-        
-        Proteções de integridade:
-        1. Verifica se o from_user pode dar likes (match ativo / limite diário)
-        2. Usa select_for_update() para bloquear o perfil do to_user durante a transação,
-           evitando race condition onde dois likes simultâneos geram dois matches.
-        3. Re-verifica se o to_user ainda está disponível NO MOMENTO do like
-           (pode ter acabado de dar match com outra pessoa entre o feed e o like).
-        4. Em caso de indisponibilidade, retorna erro GENÉRICO — nunca revela
-           que o outro perfil fez match com outra pessoa.
+
+        Integridade:
+        1. Trava os DOIS perfis com select_for_update, sempre em ordem crescente
+           de user_id. Sem isso, "A curte B" e "C curte A" ao mesmo tempo
+           travavam perfis diferentes e A podia ficar com dois matches.
+           A ordem fixa evita deadlock entre likes cruzados.
+        2. Relê has_active_match das linhas travadas (não do cache do request).
+        3. Erro genérico quando o alvo está indisponível.
+        4. WebSocket e push só depois do commit: a trava não espera o Firebase.
         """
-        # — Verificação 1: O usuário que está dando like pode fazê-lo?
-        can_like = MatchService.can_user_like(from_user)
-        if not can_like['allowed']:
-            return {
-                "success": False,
-                "message": can_like['reason'],
-                "code": can_like['code'],
-                "is_match": False,
+        with transaction.atomic():
+            locked = {
+                p.user_id: p
+                for p in Profile.objects.select_for_update()
+                .select_related('user')
+                .filter(user_id__in=[from_user.id, to_user.id])
+                .order_by('user_id')
             }
-        
-        # — Verificação 2: Bloqueia o perfil do destinatário com select_for_update
-        # Isso garante que, em requisições simultâneas, apenas uma processa o match.
-        try:
-            to_user_profile = to_user.profile.__class__.objects.select_for_update().get(
-                user=to_user
-            )
-        except Exception:
-            return {
-                "success": False,
-                "message": "Não foi possível completar a ação. Tente novamente.",
-                "code": "generic_error",
-                "is_match": False,
-            }
+            from_profile = locked.get(from_user.id)
+            to_profile = locked.get(to_user.id)
+            if from_profile is None or to_profile is None:
+                return dict(TARGET_UNAVAILABLE, message="Não foi possível completar a ação. Tente novamente.",
+                            code="generic_error")
 
-        # — Verificação 3: O destinatário ainda está disponível?
-        # (pode ter dado match com outra pessoa após o feed ser carregado)
-        if to_user_profile.has_active_match:
-            return {
-                "success": False,
-                "message": "Ops! Algo deu errado. Esse perfil não está mais disponível.",
-                "code": "target_unavailable",  # Código genérico — não revela o motivo real
-                "is_match": False,
-            }
-            
-        # — Verificação do like mútuo
-        mutual_like = Like.objects.filter(
-            from_user=to_user,
-            to_user=from_user,
-            is_active=True
-        ).first()
-        
-        like_type = 'super' if is_super_like else 'normal'
-        
-        if mutual_like:
-            # É UM MATCH! 🎉
-            
-            # 1. Cria o Match
-            match = Match.objects.create(user_1=from_user, user_2=to_user)
-            
-            # 2. Bloqueia ambos os perfis (Regra do Match Único)
-            #    Atualizamos diretamente pelo ORM com update() para garantir
-            #    que nenhuma outra transação paralela também consiga criar um match.
-            from_user.profile.__class__.objects.filter(user=from_user).update(has_active_match=True)
-            to_user_profile.__class__.objects.filter(user=to_user).update(has_active_match=True)
-
-            # Recarrega os objetos para refletir o estado atualizado
-            from_user.profile.refresh_from_db()
-            to_user_profile.refresh_from_db()
-            
-            # 3. Desativa os likes para não serem reprocessados
-            mutual_like.is_active = False
-            mutual_like.save()
-            
-            Like.objects.update_or_create(
-                from_user=from_user,
-                to_user=to_user,
-                defaults={
-                    'like_type': like_type,
-                    'is_active': False
+            can_like = MatchService.can_user_like(from_user, from_profile)
+            if not can_like['allowed']:
+                return {
+                    "success": False,
+                    "message": can_like['reason'],
+                    "code": can_like['code'],
+                    "is_match": False,
                 }
-            )
-            
-            # 4. Cria a sala de chat (Conversation)
-            Conversation.objects.create(match=match)
-            
-            # 5. Notifica via WebSocket
-            try:
-                from channels.layers import get_channel_layer
-                from asgiref.sync import async_to_sync
-                channel_layer = get_channel_layer()
-                if channel_layer:
-                    notification = {
-                        'type': 'notification_message',
-                        'message': {
-                            'type': 'match_created',
-                            'match_id': match.id
-                        }
-                    }
-                    async_to_sync(channel_layer.group_send)(f'user_notifications_{from_user.id}', notification)
-                    async_to_sync(channel_layer.group_send)(f'user_notifications_{to_user.id}', notification)
-            except Exception as e:
-                import logging
-                logging.getLogger(__name__).warning(f"Failed to send notification: {e}")
-            
-            # 6. Envia Push Notification via FCM para ambos os usuários
-            try:
-                from apps.notifications.services import send_push_to_user
-                
-                # Busca os nomes para personalizar a notificação
-                from_name = from_user.profile.display_name or from_user.username
-                to_name = to_user.profile.display_name or to_user.username
-                
-                push_data = {'type': 'match_created', 'match_id': str(match.id)}
-                
-                send_push_to_user(
-                    from_user,
-                    'Novo Match! 💜',
-                    f'Você e {to_name} deram match! Comece a conversar agora.',
-                    data=push_data,
-                )
-                send_push_to_user(
-                    to_user,
-                    'Novo Match! 💜',
-                    f'Você e {from_name} deram match! Comece a conversar agora.',
-                    data=push_data,
-                )
-            except Exception as e:
-                import logging
-                logging.getLogger(__name__).warning(f"Failed to send push notification: {e}")
-            
-            return {
-                "success": True,
-                "message": "É um Match!",
-                "is_match": True,
-                "match_id": match.id,
+
+            if to_profile.has_active_match or not is_eligible_target(from_profile, to_profile):
+                return dict(TARGET_UNAVAILABLE)
+
+            like_type = 'super' if is_super_like else 'normal'
+            like_defaults = {
+                'like_type': like_type,
+                'comment': (comment or '').strip()[:300],
+                'comment_target': (comment_target or '')[:40],
+                'created_at': timezone.now(),
             }
-        else:
-            # Apenas um Like normal — registra para verificação futura de match mútuo
-            Like.objects.update_or_create(
-                from_user=from_user, 
-                to_user=to_user,
-                defaults={'like_type': like_type, 'is_active': True}
+
+            mutual_like = Like.objects.filter(from_user=to_user, to_user=from_user, is_active=True).first()
+
+            if not mutual_like:
+                Like.objects.update_or_create(
+                    from_user=from_user, to_user=to_user,
+                    defaults={**like_defaults, 'is_active': True},
+                )
+                return {"success": True, "message": "Like enviado com sucesso.", "is_match": False}
+
+            # É UM MATCH!
+            match = Match.objects.create(user_1=from_user, user_2=to_user)
+            Profile.objects.filter(user_id__in=[from_user.id, to_user.id]).update(has_active_match=True)
+
+            mutual_like.is_active = False
+            mutual_like.save(update_fields=['is_active'])
+            my_like, _ = Like.objects.update_or_create(
+                from_user=from_user, to_user=to_user,
+                defaults={**like_defaults, 'is_active': False},
             )
-            return {
-                "success": True,
-                "message": "Like enviado com sucesso.",
-                "is_match": False,
-            }
+
+            conversation = Conversation.objects.create(match=match)
+            _open_conversation_with_like_comments(conversation, [mutual_like, my_like])
+
+            transaction.on_commit(lambda: _notify_match_created(match, from_user, to_user))
+
+        return {
+            "success": True,
+            "message": "É um Match!",
+            "is_match": True,
+            "match_id": match.id,
+        }
 
     @staticmethod
-    @transaction.atomic
-    def unmatch(user, match_id) -> bool:
-        """Desfaz o match e libera os dois usuários"""
-        try:
-            from django.db.models import Q
-            match = Match.objects.select_for_update().get(id=match_id, status='active')
-            
-            # Verifica se o usuário pertence a este match
-            if match.user_1 != user and match.user_2 != user:
+    def get_active_match(user):
+        return Match.objects.filter(
+            (Q(user_1=user) | Q(user_2=user)) & Q(status='active')
+        ).first()
+
+    @staticmethod
+    def unmatch(user, match_id, reason='', farewell='', status='unmatched') -> bool:
+        """Desfaz o match e libera os dois usuários."""
+        from apps.chat.models import Message
+
+        with transaction.atomic():
+            try:
+                match = Match.objects.select_for_update().get(id=match_id, status='active')
+            except Match.DoesNotExist:
                 return False
-                
-            # 1. Atualiza o status do Match
-            match.status = 'unmatched'
+
+            if user is not None and user.id not in (match.user_1_id, match.user_2_id):
+                return False
+
+            farewell = (farewell or '').strip()[:300]
+            if farewell and user is not None:
+                conversation = getattr(match, 'conversation', None)
+                if conversation:
+                    Message.objects.create(
+                        conversation=conversation, sender=user,
+                        content=farewell, kind=Message.KIND_FAREWELL,
+                    )
+
+            match.status = status
             match.unmatched_at = timezone.now()
             match.unmatched_by = user
+            match.unmatch_reason = (reason or '')[:30]
             match.save()
-            
-            # 2. Libera ambos os usuários
-            match.user_1.profile.__class__.objects.filter(user=match.user_1).update(has_active_match=False)
-            match.user_2.profile.__class__.objects.filter(user=match.user_2).update(has_active_match=False)
-            
-            # A conversa fica preservada no histórico (não permite novas mensagens
-            # pois o match não é mais 'active').
-            
-            return True
-        except Match.DoesNotExist:
-            return False
+
+            Profile.objects.filter(user_id__in=[match.user_1_id, match.user_2_id]).update(has_active_match=False)
+
+            # A conversa fica no histórico, mas não aceita novas mensagens
+            transaction.on_commit(lambda: notify_match_ended(match, user))
+        return True
+
+
+def expire_match_if_due(match) -> bool:
+    """
+    Expira o match se ninguém mandou mensagem (de texto) dentro do prazo.
+    Verificado sob demanda (quando qualquer um dos dois abre o app) e também
+    pelo comando `python manage.py expire_matches` (para um cron).
+    """
+    from apps.chat.models import Message
+    from .rules import FIRST_MESSAGE_WINDOW
+
+    if match.status != 'active' or timezone.now() < match.created_at + FIRST_MESSAGE_WINDOW:
+        return False
+    if Message.objects.filter(conversation__match=match, kind=Message.KIND_TEXT).exists():
+        return False
+    return MatchService.unmatch(None, match.id, reason='first_message_timeout', status='expired')
+
+
+def expire_due_match_for(user) -> bool:
+    match = MatchService.get_active_match(user)
+    return bool(match and expire_match_if_due(match))
+
+
+def _open_conversation_with_like_comments(conversation, likes):
+    """Comentários feitos ao curtir viram as primeiras mensagens do chat."""
+    from apps.chat.models import Message
+    for like in sorted(likes, key=lambda lk: lk.created_at):
+        if like.comment:
+            Message.objects.create(
+                conversation=conversation,
+                sender_id=like.from_user_id,
+                content=like.comment,
+                kind=Message.KIND_LIKE_COMMENT,
+                context=like.comment_target,
+            )
+
+
+def notify_match_ended(match, ended_by):
+    """Avisa os dois (WebSocket do chat, do app e push para quem não encerrou)."""
+    try:
+        from asgiref.sync import async_to_sync
+        from channels.layers import get_channel_layer
+        channel_layer = get_channel_layer()
+        if channel_layer:
+            event = {
+                'type': 'match_ended',
+                'match_id': match.id,
+                'status': match.status,
+                'ended_by': ended_by.id if ended_by else None,
+            }
+            async_to_sync(channel_layer.group_send)(f'chat_{match.id}', event)
+            for uid in (match.user_1_id, match.user_2_id):
+                async_to_sync(channel_layer.group_send)(
+                    f'user_notifications_{uid}',
+                    {'type': 'notification_message', 'message': {**event, 'type': 'match_ended'}},
+                )
+    except Exception as e:
+        logger.warning(f"Falha ao avisar fim do match via WebSocket: {e}")
+
+    try:
+        from apps.notifications.services import send_push_to_user
+        if match.status == 'expired':
+            targets = [match.user_1, match.user_2]
+            body = 'O prazo para a primeira mensagem acabou. Você já pode conhecer outras pessoas.'
+        else:
+            targets = [u for u in (match.user_1, match.user_2) if ended_by is None or u.id != ended_by.id]
+            body = 'Seu match foi encerrado. Você já pode conhecer outras pessoas.'
+        for target in targets:
+            send_push_to_user(target, 'Match encerrado', body, data={'type': 'match_ended', 'match_id': str(match.id)})
+    except Exception as e:
+        logger.warning(f"Falha ao enviar push de fim de match: {e}")

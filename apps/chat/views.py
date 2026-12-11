@@ -1,38 +1,42 @@
-from rest_framework import generics, permissions, status
-from rest_framework.response import Response
 from django.shortcuts import get_object_or_404
+from rest_framework import permissions, status
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
 from .models import Conversation, Message
 from .serializers import MessageSerializer
 
-class MessageListView(generics.ListAPIView):
-    serializer_class = MessageSerializer
+PAGE_SIZE = 50
+
+
+class MessageListView(APIView):
+    """
+    Histórico do chat em páginas de 50, da mais antiga para a mais nova.
+      GET /api/chat/<match_id>/messages/              -> as 50 mais recentes
+      GET /api/chat/<match_id>/messages/?before=<id>  -> as 50 anteriores a <id>
+    Se vierem 50, provavelmente há mais para trás.
+    """
     permission_classes = [permissions.IsAuthenticated]
-    
-    def get_queryset(self):
-        match_id = self.kwargs['match_id']
-        user = self.request.user
-        
-        # Obtém a conversa
-        conversation = get_object_or_404(Conversation, match_id=match_id)
-        
-        # Verifica se o usuário pertence ao match
-        if conversation.match.user_1 != user and conversation.match.user_2 != user:
-            return Message.objects.none()
-            
-        # Retorna as últimas 100 mensagens (em ordem cronológica graças ao Meta.ordering)
-        # Para carregar as últimas 100, primeiro buscamos do fim para o início e depois invertemos.
-        messages = Message.objects.filter(
-            conversation=conversation
-        ).select_related('sender__profile').order_by('-created_at')[:100]
-        
-        # Inverte para retornar na ordem correta (mais antigas primeiro)
-        return list(reversed(messages))
-        
-    def list(self, request, *args, **kwargs):
-        queryset = self.get_queryset()
-        # Se retornou vazio (não pertence à conversa ou sem mensagens)
-        if not queryset and not isinstance(queryset, list):
+
+    def get(self, request, match_id):
+        conversation = get_object_or_404(Conversation.objects.select_related('match'), match_id=match_id)
+        match = conversation.match
+        if request.user.id not in (match.user_1_id, match.user_2_id):
             return Response({"error": "Acesso negado ou chat não existe."}, status=status.HTTP_403_FORBIDDEN)
-            
-        serializer = self.get_serializer(queryset, many=True)
-        return Response(serializer.data)
+
+        messages = (
+            Message.objects.filter(conversation=conversation)
+            .select_related('sender__profile')
+            .prefetch_related('reactions')
+            .order_by('-id')
+        )
+        before = request.query_params.get('before')
+        if before:
+            try:
+                messages = messages.filter(id__lt=int(before))
+            except ValueError:
+                return Response({"error": "Parâmetro 'before' inválido."}, status=status.HTTP_400_BAD_REQUEST)
+
+        page = list(messages[:PAGE_SIZE])
+        page.reverse()
+        return Response(MessageSerializer(page, many=True).data)

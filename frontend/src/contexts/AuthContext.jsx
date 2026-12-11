@@ -1,17 +1,15 @@
 import { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { authAPI, profileAPI } from '../services/api';
+import { authAPI, profileAPI, clearStoredSession, storeTokens, apiErrorMessage } from '../services/api';
+import { Preferences } from '@capacitor/preferences';
+import { initPushNotifications, unregisterPushToken } from '../services/pushNotifications';
+import { clearDiscoveryCache } from '../pages/DiscoveryPage';
+import { clearChatCache } from '../pages/ChatPage';
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(() => {
-    const saved = localStorage.getItem('auth_user');
-    return saved ? JSON.parse(saved) : null;
-  });
-  const [profile, setProfile] = useState(() => {
-    const saved = localStorage.getItem('auth_profile');
-    return saved ? JSON.parse(saved) : null;
-  });
+  const [user, setUser] = useState(null);
+  const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -22,13 +20,13 @@ export function AuthProvider({ children }) {
     try {
       const { data } = await profileAPI.getMe();
       setProfile(data);
-      localStorage.setItem('auth_profile', JSON.stringify(data));
+      await Preferences.set({ key: 'auth_profile', value: JSON.stringify(data) });
       return data;
     } catch (err) {
       // Profile pode não existir ainda (primeiro login)
       if (err.response?.status === 404) {
         setProfile(null);
-        localStorage.removeItem('auth_profile');
+        await Preferences.remove({ key: 'auth_profile' });
       }
       return null;
     }
@@ -37,13 +35,19 @@ export function AuthProvider({ children }) {
   // Verifica se há token salvo e reidrata o estado ao montar
   useEffect(() => {
     const initAuth = async () => {
-      const token = localStorage.getItem('access_token');
+      const { value: token } = await Preferences.get({ key: 'access_token' });
+      const { value: savedUser } = await Preferences.get({ key: 'auth_user' });
+      const { value: savedProfile } = await Preferences.get({ key: 'auth_profile' });
+
+      if (savedUser) setUser(JSON.parse(savedUser));
+      if (savedProfile) setProfile(JSON.parse(savedProfile));
+
       if (token) {
         try {
           // Busca dados do usuário usando o token armazenado
           const { data: userData } = await authAPI.getMe();
           setUser(userData);
-          localStorage.setItem('auth_user', JSON.stringify(userData));
+          await Preferences.set({ key: 'auth_user', value: JSON.stringify(userData) });
 
           // Tenta carregar o perfil completo também
           await loadProfile();
@@ -51,10 +55,7 @@ export function AuthProvider({ children }) {
           // Apenas apaga os tokens se o erro for definitivamente de autenticação (401/403)
           // Se for erro de rede (undefined status), mantém os tokens e o cache local
           if (error.response?.status === 401 || error.response?.status === 403 || error.response?.status === 400) {
-            localStorage.removeItem('access_token');
-            localStorage.removeItem('refresh_token');
-            localStorage.removeItem('auth_user');
-            localStorage.removeItem('auth_profile');
+            await clearStoredSession();
             setUser(null);
             setProfile(null);
           }
@@ -63,33 +64,41 @@ export function AuthProvider({ children }) {
         // Se não tem token, garante que o cache também é limpo
         setUser(null);
         setProfile(null);
-        localStorage.removeItem('auth_user');
-        localStorage.removeItem('auth_profile');
+        await Preferences.remove({ key: 'auth_user' });
+        await Preferences.remove({ key: 'auth_profile' });
       }
       setLoading(false);
     };
     initAuth();
   }, [loadProfile]);
 
+  useEffect(() => {
+    if (isAuthenticated && !loading) {
+      initPushNotifications();
+    }
+  }, [isAuthenticated, loading]);
+
   const login = async (email, password) => {
     setError(null);
+    // Garante que nenhum dado de uma sessão anterior sobreviva ao novo login
+    clearDiscoveryCache();
+    clearChatCache();
     try {
       const { data } = await authAPI.login({ email, password });
 
       // Armazena tokens
-      localStorage.setItem('access_token', data.access);
-      localStorage.setItem('refresh_token', data.refresh);
+      await storeTokens(data);
 
       // Seta dados do usuário retornados pelo JWT customizado
       setUser(data.user);
-      localStorage.setItem('auth_user', JSON.stringify(data.user));
+      await Preferences.set({ key: 'auth_user', value: JSON.stringify(data.user) });
 
       // Carrega perfil completo
       await loadProfile();
 
       return { success: true, user: data.user };
     } catch (err) {
-      const msg = err.response?.data?.detail || 'Credenciais inválidas.';
+      const msg = apiErrorMessage(err, 'E-mail ou senha incorretos.');
       setError(msg);
       return { success: false, error: msg };
     }
@@ -103,25 +112,40 @@ export function AuthProvider({ children }) {
       const result = await login(userData.email, userData.password);
       return result;
     } catch (err) {
-      const errors = err.response?.data;
-      let msg = 'Erro ao cadastrar.';
-      if (errors) {
-        const firstKey = Object.keys(errors)[0];
-        msg = Array.isArray(errors[firstKey]) ? errors[firstKey][0] : errors[firstKey];
-      }
+      const msg = apiErrorMessage(err, 'Erro ao cadastrar.');
       setError(msg);
       return { success: false, error: msg };
     }
   };
 
-  const logout = () => {
-    localStorage.removeItem('access_token');
-    localStorage.removeItem('refresh_token');
-    localStorage.removeItem('auth_user');
-    localStorage.removeItem('auth_profile');
+  const logout = async () => {
+    // Precisa rodar com o token ainda válido
+    await unregisterPushToken();
+    // Revoga o refresh token no servidor: mesmo que alguém o copie, não serve mais
+    try {
+      const { value: refresh } = await Preferences.get({ key: 'refresh_token' });
+      if (refresh) await authAPI.logout(refresh);
+    } catch {
+      // Sem rede: sai localmente mesmo assim
+    }
+    await clearStoredSession();
     setUser(null);
     setProfile(null);
+    clearDiscoveryCache();
+    clearChatCache();
   };
+
+  // Recarrega os dados da conta (ex.: depois de confirmar o e-mail)
+  const loadUser = useCallback(async () => {
+    try {
+      const { data } = await authAPI.getMe();
+      setUser(data);
+      await Preferences.set({ key: 'auth_user', value: JSON.stringify(data) });
+      return data;
+    } catch {
+      return null;
+    }
+  }, []);
 
   const updateProfile = async (data) => {
     try {
@@ -145,6 +169,7 @@ export function AuthProvider({ children }) {
     register,
     logout,
     loadProfile,
+    loadUser,
     updateProfile,
     setError,
   };

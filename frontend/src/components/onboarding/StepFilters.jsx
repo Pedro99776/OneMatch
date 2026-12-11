@@ -4,6 +4,8 @@ import { reverseGeocode, forwardGeocode } from '../../services/geocoding';
 import { educationOptions, religionOptions, politicsOptions } from '../../data/choices';
 import { useToast } from '../../contexts/ToastContext';
 import RangeSlider from '../RangeSlider';
+import { Geolocation } from '@capacitor/geolocation';
+import { Capacitor } from '@capacitor/core';
 
 export default function StepFilters({ formData, setFormData }) {
   const [isLocating, setIsLocating] = useState(false);
@@ -47,12 +49,13 @@ export default function StepFilters({ formData, setFormData }) {
     setFormData(prev => ({ ...prev, city: newCity }));
     
     // Apenas busca as coordenadas se a cidade digitada existir na lista do estado
-    const isValidCity = cities.find(c => c.nome.toLowerCase() === newCity.toLowerCase());
+    const normalize = (str) => str ? str.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase() : '';
+    const isValidCity = cities.find(c => normalize(c.nome) === normalize(newCity));
     if (isValidCity) {
       setIsLocating(true);
-      const coords = await forwardGeocode(newCity, formData.state);
+      const coords = await forwardGeocode(isValidCity.nome, formData.state);
       if (coords) {
-        setFormData(prev => ({ ...prev, city: newCity, latitude: coords.latitude, longitude: coords.longitude }));
+        setFormData(prev => ({ ...prev, city: isValidCity.nome, latitude: coords.latitude, longitude: coords.longitude }));
       }
       setIsLocating(false);
     }
@@ -69,32 +72,60 @@ export default function StepFilters({ formData, setFormData }) {
     setFormData({ ...formData, [name]: newList });
   };
 
-  const handleGetLocation = () => {
-    if (!navigator.geolocation) {
-      toast.error("Seu navegador não suporta geolocalização.");
-      return;
-    }
-    
+  const handleGetLocation = async () => {
     setIsLocating(true);
-    navigator.geolocation.getCurrentPosition(async (position) => {
-      const lat = position.coords.latitude;
-      const lng = position.coords.longitude;
-      
-      const geoResult = await reverseGeocode(lat, lng);
-      
-      setFormData(prev => ({
-        ...prev,
-        latitude: lat,
-        longitude: lng,
-        city: geoResult?.city || prev.city,
-        state: geoResult?.state || prev.state
-      }));
-      setIsLocating(false);
-    }, (error) => {
+    try {
+      if (Capacitor.isNativePlatform()) {
+        const perm = await Geolocation.checkPermissions();
+        if (perm.location !== 'granted') {
+          const req = await Geolocation.requestPermissions();
+          if (req.location !== 'granted') {
+            toast.error("Permissão de localização negada.");
+            setIsLocating(false);
+            return;
+          }
+        }
+        const pos = await Geolocation.getCurrentPosition({ timeout: 10000, enableHighAccuracy: true });
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        const geoResult = await reverseGeocode(lat, lng);
+        setFormData(prev => ({
+          ...prev,
+          latitude: lat,
+          longitude: lng,
+          city: geoResult?.city || prev.city,
+          state: geoResult?.state || prev.state
+        }));
+        setIsLocating(false);
+      } else {
+        if (!navigator.geolocation) {
+          toast.error("Seu navegador não suporta geolocalização.");
+          setIsLocating(false);
+          return;
+        }
+        navigator.geolocation.getCurrentPosition(async (position) => {
+          const lat = position.coords.latitude;
+          const lng = position.coords.longitude;
+          const geoResult = await reverseGeocode(lat, lng);
+          setFormData(prev => ({
+            ...prev,
+            latitude: lat,
+            longitude: lng,
+            city: geoResult?.city || prev.city,
+            state: geoResult?.state || prev.state
+          }));
+          setIsLocating(false);
+        }, (error) => {
+          console.error(error);
+          toast.error("Não foi possível obter sua localização. Verifique as permissões do navegador.");
+          setIsLocating(false);
+        }, { timeout: 10000, enableHighAccuracy: true });
+      }
+    } catch (error) {
       console.error(error);
-      toast.error("Não foi possível obter sua localização. Verifique as permissões do navegador.");
+      toast.error("Não foi possível obter sua localização.");
       setIsLocating(false);
-    });
+    }
   };
 
   return (

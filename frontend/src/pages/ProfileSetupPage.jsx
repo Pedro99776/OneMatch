@@ -148,7 +148,13 @@ export default function ProfileSetupPage() {
         <div className="absolute bottom-[-10%] right-[20%] w-[300px] h-[300px] rounded-full bg-red-600/5 blur-[100px]" />
       </div>
 
-      <div className="relative z-10 flex-1 flex flex-col px-6 py-8">
+      <div 
+        className="relative z-10 flex-1 flex flex-col px-6 py-8"
+        style={{ 
+          paddingTop: 'calc(var(--sat, env(safe-area-inset-top)) + 32px)',
+          paddingBottom: 'calc(var(--sab, env(safe-area-inset-bottom)) + 32px)'
+        }}
+      >
         <div className="w-full max-w-lg mx-auto flex-1 flex flex-col">
           
           <div className="flex justify-center mb-6">

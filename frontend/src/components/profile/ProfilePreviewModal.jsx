@@ -1,10 +1,11 @@
-import { X, MapPin, User } from 'lucide-react';
+import { X, MapPin, User, BadgeCheck } from 'lucide-react';
+import Portal from '../Portal';
 
 export default function ProfilePreviewModal({ profile, onClose }) {
   if (!profile) return null;
 
   return (
-    <div className="fixed inset-0 z-[100] bg-black/90 backdrop-blur-sm flex justify-center overflow-y-auto hide-scrollbar">
+    <Portal><div className="fixed inset-0 z-[100] bg-black/90 backdrop-blur-sm flex justify-center overflow-y-auto hide-scrollbar">
       <div className="w-full max-w-md relative bg-[#0a0a0f] min-h-dvh" style={{ paddingTop: 'var(--sat)', paddingBottom: 'calc(var(--sab) + 80px)' }}>
         <button 
           onClick={onClose}
@@ -28,7 +29,7 @@ export default function ProfilePreviewModal({ profile, onClose }) {
                     </p>
                   ) : null;
                 })()}
-                <h2 className="text-3xl font-bold text-white mb-1">{profile.display_name}</h2>
+                <h2 className="text-3xl font-bold text-white mb-1 flex items-center gap-2">{profile.display_name}{profile.age ? `, ${profile.age}` : ''}{profile.is_verified && <BadgeCheck className="w-6 h-6 text-sky-400" aria-label="Perfil verificado" />}</h2>
                 <div className="flex items-center gap-1.5 text-purple-300 font-medium">
                   <MapPin className="w-4 h-4" />
                   <span>{profile.city}, {profile.state}</span>
@@ -38,7 +39,7 @@ export default function ProfilePreviewModal({ profile, onClose }) {
           ) : (
             <div className="w-full aspect-[4/5] bg-[#1a1a2e] flex flex-col justify-end p-6 relative">
               <User className="w-24 h-24 text-gray-600/30 absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2" />
-              <h2 className="text-3xl font-bold text-white mb-1 relative z-10">{profile.display_name}</h2>
+              <h2 className="text-3xl font-bold text-white mb-1 relative z-10 flex items-center gap-2">{profile.display_name}{profile.age ? `, ${profile.age}` : ''}{profile.is_verified && <BadgeCheck className="w-6 h-6 text-sky-400" aria-label="Perfil verificado" />}</h2>
               <div className="flex items-center gap-1.5 text-purple-300 font-medium relative z-10">
                 <MapPin className="w-4 h-4" />
                 <span>{profile.city}, {profile.state}</span>
@@ -127,6 +128,6 @@ export default function ProfilePreviewModal({ profile, onClose }) {
           </div>
         </div>
       </div>
-    </div>
+    </div></Portal>
   );
 }

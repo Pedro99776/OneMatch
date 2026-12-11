@@ -1,8 +1,8 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { User, Camera, Save, LogOut, Loader2, Trash2, Heart, MapPin, Pencil, Lock, Shield, AlertTriangle, X, LocateFixed, MessageSquareQuote, Eye, Plus, CalendarClock } from 'lucide-react';
+import { User, Camera, Save, LogOut, Loader2, Trash2, Heart, MapPin, Pencil, Lock, Shield, AlertTriangle, X, LocateFixed, MessageSquareQuote, Eye, Plus, CalendarClock, Star } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { profileAPI } from '../services/api';
+import { profileAPI, storeTokens, clearStoredSession, apiErrorMessage } from '../services/api';
 import { reverseGeocode } from '../services/geocoding';
 import AppLayout from '../components/AppLayout';
 import { educationOptions, religionOptions, politicsOptions, childrenOptions } from '../data/choices';
@@ -11,8 +11,22 @@ import { useToast } from '../contexts/ToastContext';
 import RangeSlider from '../components/RangeSlider';
 import ProfilePreviewModal from '../components/profile/ProfilePreviewModal';
 import ThemeToggle from '../components/ThemeToggle';
+import TrustCard from '../components/settings/TrustCard';
+import PrivacyCard from '../components/settings/PrivacyCard';
 import { Geolocation } from '@capacitor/geolocation';
 import { Capacitor } from '@capacitor/core';
+import Portal from '../components/Portal';
+
+function ageFromDob(dob) {
+  if (!dob) return null;
+  const d = new Date(`${dob}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return null;
+  const today = new Date();
+  let age = today.getFullYear() - d.getFullYear();
+  const m = today.getMonth() - d.getMonth();
+  if (m < 0 || (m === 0 && today.getDate() < d.getDate())) age--;
+  return age;
+}
 
 export default function ProfilePage() {
   const { profile, updateProfile, logout, loadProfile } = useAuth();
@@ -26,6 +40,7 @@ export default function ProfilePage() {
   const [passwordData, setPasswordData] = useState({ current_password: '', new_password: '' });
   const [isChangingPassword, setIsChangingPassword] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
   const [profileError, setProfileError] = useState('');
   
   // Novos recursos
@@ -80,7 +95,23 @@ export default function ProfilePage() {
     university: profile?.university || '',
     job_title: profile?.job_title || '',
     company: profile?.company || '',
+    filter_min_height: profile?.filter_min_height || '',
+    filter_max_height: profile?.filter_max_height || '',
+    filter_education: profile?.filter_education || [],
+    filter_religion: profile?.filter_religion || [],
+    filter_politics: profile?.filter_politics || [],
   });
+
+  const handleMultiSelect = (name, value) => {
+    const currentList = formData[name] || [];
+    let newList;
+    if (currentList.includes(value)) {
+      newList = currentList.filter(item => item !== value);
+    } else {
+      newList = [...currentList, value];
+    }
+    setFormData({ ...formData, [name]: newList });
+  };
 
   const isHeightError = formData.height_cm && (formData.height_cm < 100 || formData.height_cm > 250);
 
@@ -93,6 +124,11 @@ export default function ProfilePage() {
         ...prev,
         ...profile,
         height_cm: profile.height_cm || '',
+        filter_min_height: profile.filter_min_height || '',
+        filter_max_height: profile.filter_max_height || '',
+        filter_education: profile.filter_education || [],
+        filter_religion: profile.filter_religion || [],
+        filter_politics: profile.filter_politics || [],
       }));
       setLocalPhotos(profile.photos || []);
     }
@@ -121,6 +157,8 @@ export default function ProfilePage() {
       min_age_preference: minAge,
       max_age_preference: maxAge,
       height_cm: formData.height_cm === '' ? null : formData.height_cm,
+      filter_min_height: formData.filter_min_height === '' ? null : formData.filter_min_height,
+      filter_max_height: formData.filter_max_height === '' ? null : formData.filter_max_height,
     };
     
     setIsSaving(true);
@@ -129,6 +167,11 @@ export default function ProfilePage() {
     if (result.success) {
       setIsEditingInfo(false);
       setIsEditingPreferences(false);
+      toast.success('Perfil atualizado.');
+    } else {
+      const err = result.error;
+      const first = err && typeof err === 'object' ? Object.values(err)[0] : null;
+      setProfileError(Array.isArray(first) ? first[0] : (typeof first === 'string' ? first : 'Não foi possível salvar. Confira os campos.'));
     }
   };
 
@@ -140,6 +183,11 @@ export default function ProfilePage() {
         ...prev,
         ...profile,
         height_cm: profile.height_cm || '',
+        filter_min_height: profile.filter_min_height || '',
+        filter_max_height: profile.filter_max_height || '',
+        filter_education: profile.filter_education || [],
+        filter_religion: profile.filter_religion || [],
+        filter_politics: profile.filter_politics || [],
       }));
     }
   };
@@ -152,6 +200,11 @@ export default function ProfilePage() {
         ...prev,
         ...profile,
         height_cm: profile.height_cm || '',
+        filter_min_height: profile.filter_min_height || '',
+        filter_max_height: profile.filter_max_height || '',
+        filter_education: profile.filter_education || [],
+        filter_religion: profile.filter_religion || [],
+        filter_politics: profile.filter_politics || [],
       }));
     }
   };
@@ -169,7 +222,7 @@ export default function ProfilePage() {
             return;
           }
         }
-        const pos = await Geolocation.getCurrentPosition();
+        const pos = await Geolocation.getCurrentPosition({ timeout: 10000, enableHighAccuracy: true });
         const lat = pos.coords.latitude;
         const lng = pos.coords.longitude;
         const geoResult = await reverseGeocode(lat, lng);
@@ -203,7 +256,7 @@ export default function ProfilePage() {
           console.error(error);
           toast.error("Não foi possível obter sua localização. Verifique as permissões do navegador.", { id: 'geo_error' });
           setIsLocating(false);
-        });
+        }, { timeout: 10000, enableHighAccuracy: true });
       }
     } catch (error) {
       console.error(error);
@@ -297,25 +350,32 @@ export default function ProfilePage() {
     e.preventDefault();
     setIsChangingPassword(true);
     try {
-      await profileAPI.changePassword(passwordData);
-      toast.success('Senha alterada com sucesso!');
+      const { data } = await profileAPI.changePassword(passwordData);
+      // O servidor encerra as outras sessões e devolve tokens novos para este aparelho
+      await storeTokens(data);
+      toast.success('Senha alterada. Os outros aparelhos foram desconectados.');
       setShowPasswordModal(false);
       setPasswordData({ current_password: '', new_password: '' });
     } catch (err) {
-      toast.error(err.response?.data?.error || 'Erro ao alterar senha.');
+      toast.error(apiErrorMessage(err, 'Erro ao alterar senha.'));
     } finally {
       setIsChangingPassword(false);
     }
   };
 
-  const handleDeleteAccount = async () => {
+  const handleDeleteAccount = async (e) => {
+    e?.preventDefault();
+    if (!deletePassword) {
+      toast.error('Digite sua senha para confirmar.');
+      return;
+    }
     setIsDeleting(true);
     try {
-      await profileAPI.deleteAccount();
-      logout();
-      navigate('/');
+      await profileAPI.deleteAccount(deletePassword);
+      await clearStoredSession();
+      window.location.href = '/';
     } catch (err) {
-      toast.error('Erro ao excluir conta.');
+      toast.error(apiErrorMessage(err, 'Erro ao excluir conta.'));
       setIsDeleting(false);
     }
   };
@@ -346,23 +406,26 @@ export default function ProfilePage() {
     setLocalPhotos(newPhotos);
     
     try {
-      const orders = newPhotos.map(p => p.id);
-      await profileAPI.reorderPhotos(orders);
-      
-      if (targetIdx === 0 && !draggedItem.is_primary) {
-        const oldPrimary = profile.photos.find(p => p.is_primary);
-        if (oldPrimary && oldPrimary.id !== draggedItem.id) {
-          await profileAPI.updatePhoto(oldPrimary.id, { is_primary: false });
-        }
-        await profileAPI.updatePhoto(draggedItem.id, { is_primary: true });
-      }
-      
+      // O servidor torna principal a primeira foto da ordem
+      await profileAPI.reorderPhotos(newPhotos.map(p => p.id));
       await loadProfile();
-    } catch(err) {
+    } catch {
       toast.error('Erro ao reordenar fotos.');
       setLocalPhotos(profile.photos);
     }
     setDraggedPhotoId(null);
+  };
+
+  // Toque (celular): o arrastar do HTML não funciona no touch, então a foto
+  // vira principal por botão. O servidor a coloca na primeira posição.
+  const handleMakePrimary = async (photo) => {
+    try {
+      await profileAPI.updatePhoto(photo.id, { is_primary: true });
+      await loadProfile();
+      toast.success('Foto principal atualizada.');
+    } catch {
+      toast.error('Não foi possível trocar a foto principal.');
+    }
   };
 
   // Handlers para legenda
@@ -461,7 +524,7 @@ export default function ProfilePage() {
                 <input type="file" accept="image/*" className="hidden" onChange={handlePhotoUpload} disabled={isUploadingPhoto} />
               </label>
             </div>
-            <h1 className="text-2xl font-bold font-heading">{profile?.display_name || 'Seu Perfil'}</h1>
+            <h1 className="text-2xl font-bold font-heading text-gray-900 dark:text-white">{profile?.display_name || 'Seu Perfil'}</h1>
             {profile?.city && (
               <div className="flex items-center justify-center gap-1.5 text-gray-400 text-sm mt-1 mb-4">
                 <MapPin className="w-4 h-4" /><span>{profile.city}, {profile.state}</span>
@@ -473,7 +536,8 @@ export default function ProfilePage() {
           </div>
 
           <div className="mb-8">
-            <h3 className="text-sm font-medium text-gray-400 mb-3">Suas fotos ({localPhotos?.length || 0}/6)</h3>
+            <h3 className="text-sm font-medium text-gray-400 mb-1">Suas fotos ({localPhotos?.length || 0}/6)</h3>
+            <p className="text-xs text-gray-500 mb-3">Toque na estrela para escolher a foto principal. No computador, também dá para arrastar.</p>
             <div className="grid grid-cols-3 gap-3">
               {[...Array(6)].map((_, index) => {
                 const photo = localPhotos?.[index];
@@ -497,6 +561,11 @@ export default function ProfilePage() {
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                         
+                        {!photo.is_primary && (
+                          <button onClick={(e) => { e.stopPropagation(); handleMakePrimary(photo); }} className="absolute top-2 left-2 w-7 h-7 rounded-full bg-black/60 flex items-center justify-center text-white hover:bg-purple-500 transition-colors z-10 shadow-lg" title="Tornar foto principal" aria-label="Tornar foto principal">
+                            <Star className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                         {photo.is_primary && <div className="absolute bottom-2 left-2 px-2 py-1 rounded-md bg-purple-600/80 text-[10px] text-white font-medium uppercase tracking-wider shadow-lg">Perfil</div>}
                       </div>
                       {photo.caption && (
@@ -536,8 +605,8 @@ export default function ProfilePage() {
               <div className="space-y-3">
                 {profile.prompts.map(prompt => (
                   <div key={prompt.id} className="bg-[#16162a] border border-[rgba(139,92,246,0.2)] rounded-xl p-4 relative group cursor-pointer hover:border-purple-500/50 transition-colors" onClick={() => { setPromptData({ id: prompt.id, question: prompt.question, answer: prompt.answer }); setShowPromptModal(true); }}>
-                    <div className="absolute top-3 right-3 flex gap-2 opacity-0 group-hover:opacity-100 transition-all">
-                      <button onClick={(e) => { e.stopPropagation(); handleDeletePrompt(prompt.id); }} className="text-gray-500 hover:text-red-400" title="Excluir">
+                    <div className="absolute top-2 right-2 flex gap-2">
+                      <button onClick={(e) => { e.stopPropagation(); if (window.confirm('Excluir esta resposta?')) handleDeletePrompt(prompt.id); }} className="p-1.5 text-gray-500 hover:text-red-400" title="Excluir" aria-label="Excluir resposta">
                         <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
@@ -732,7 +801,7 @@ export default function ProfilePage() {
             </div>
           </div>
 
-          <div className={`transition-all duration-300 ease-in-out ${openSections.preferences ? 'max-h-[500px] opacity-100' : 'max-h-0 opacity-0 overflow-hidden'}`}>
+          <div className={`transition-all duration-300 ease-in-out overflow-hidden ${openSections.preferences ? 'opacity-100' : 'opacity-0'}`} style={{ maxHeight: openSections.preferences ? '2000px' : '0' }}>
             <div className="p-6 pt-0 border-t border-[rgba(139,92,246,0.1)] mt-2">
               {profileError && <div className="mb-4 p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm">{profileError}</div>}
               <div className="space-y-6">
@@ -753,6 +822,80 @@ export default function ProfilePage() {
                     <div>
                       <label className="block text-xs font-medium text-gray-500 uppercase tracking-wider mb-1.5">Idade Máx.</label>
                       {isEditingPreferences ? <input type="number" name="max_age_preference" min="18" max="99" value={formData.max_age_preference} onChange={handleChange} className="input-field text-sm" /> : <p className="text-gray-100 text-sm">{profile?.max_age_preference || '99'} anos</p>}
+                    </div>
+                  </div>
+                  
+                  <div className="pt-4 border-t border-[rgba(139,92,246,0.1)]">
+                    <h4 className="text-sm font-semibold text-purple-300 mb-1">Filtros avançados</h4>
+                    <p className="text-xs text-gray-500 mb-4">Quem não preencheu o campo continua aparecendo. Se ninguém passar nos filtros, o feed avisa e mostra pessoas fora deles.</p>
+                    <div className="space-y-4">
+                      <div>
+                        <label className="block text-xs font-medium text-gray-500 uppercase tracking-wider mb-2">Altura (cm)</label>
+                        <div className="grid grid-cols-2 gap-4">
+                          {isEditingPreferences ? <input type="number" name="filter_min_height" placeholder="Mínima" value={formData.filter_min_height} onChange={handleChange} className="input-field text-sm" /> : <p className="text-gray-100 text-sm">Min: {profile?.filter_min_height || '—'}</p>}
+                          {isEditingPreferences ? <input type="number" name="filter_max_height" placeholder="Máxima" value={formData.filter_max_height} onChange={handleChange} className="input-field text-sm" /> : <p className="text-gray-100 text-sm">Max: {profile?.filter_max_height || '—'}</p>}
+                        </div>
+                      </div>
+                      
+                      <div>
+                        <label className="block text-xs font-medium text-gray-500 uppercase tracking-wider mb-2">Escolaridade</label>
+                        <div className="flex flex-wrap gap-2">
+                          {isEditingPreferences ? educationOptions.filter(opt => opt.value !== 'prefer_not_to_say').map(opt => (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              onClick={() => handleMultiSelect('filter_education', opt.value)}
+                              className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${
+                                (formData.filter_education || []).includes(opt.value)
+                                  ? 'bg-purple-500/20 border-purple-500 text-purple-300'
+                                  : 'bg-transparent border-[rgba(139,92,246,0.3)] text-gray-400 hover:border-purple-400'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          )) : (profile?.filter_education?.length ? profile.filter_education.map(val => <span key={val} className="px-3 py-1.5 rounded-full text-xs font-medium bg-purple-500/20 border border-purple-500 text-purple-300">{educationOptions.find(o => o.value === val)?.label || val}</span>) : <p className="text-gray-100 text-sm">—</p>)}
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-gray-500 uppercase tracking-wider mb-2">Religião</label>
+                        <div className="flex flex-wrap gap-2">
+                          {isEditingPreferences ? religionOptions.filter(opt => opt.value !== 'prefer_not_to_say').map(opt => (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              onClick={() => handleMultiSelect('filter_religion', opt.value)}
+                              className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${
+                                (formData.filter_religion || []).includes(opt.value)
+                                  ? 'bg-purple-500/20 border-purple-500 text-purple-300'
+                                  : 'bg-transparent border-[rgba(139,92,246,0.3)] text-gray-400 hover:border-purple-400'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          )) : (profile?.filter_religion?.length ? profile.filter_religion.map(val => <span key={val} className="px-3 py-1.5 rounded-full text-xs font-medium bg-purple-500/20 border border-purple-500 text-purple-300">{religionOptions.find(o => o.value === val)?.label || val}</span>) : <p className="text-gray-100 text-sm">—</p>)}
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-gray-500 uppercase tracking-wider mb-2">Política</label>
+                        <div className="flex flex-wrap gap-2">
+                          {isEditingPreferences ? politicsOptions.filter(opt => opt.value !== 'prefer_not_to_say').map(opt => (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              onClick={() => handleMultiSelect('filter_politics', opt.value)}
+                              className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${
+                                (formData.filter_politics || []).includes(opt.value)
+                                  ? 'bg-purple-500/20 border-purple-500 text-purple-300'
+                                  : 'bg-transparent border-[rgba(139,92,246,0.3)] text-gray-400 hover:border-purple-400'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          )) : (profile?.filter_politics?.length ? profile.filter_politics.map(val => <span key={val} className="px-3 py-1.5 rounded-full text-xs font-medium bg-purple-500/20 border border-purple-500 text-purple-300">{politicsOptions.find(o => o.value === val)?.label || val}</span>) : <p className="text-gray-100 text-sm">—</p>)}
+                        </div>
+                      </div>
                     </div>
                   </div>
                   
@@ -784,6 +927,9 @@ export default function ProfilePage() {
           </div>
         </div>
 
+        <TrustCard />
+        <PrivacyCard />
+
         <div className="card mb-8 overflow-hidden">
           <div 
             className="flex items-center gap-3 p-6 cursor-pointer hover:bg-white/[0.02] transition-colors"
@@ -795,7 +941,7 @@ export default function ProfilePage() {
             <h3 className="font-semibold text-lg text-gray-100">Segurança da Conta</h3>
           </div>
           
-          <div className={`transition-all duration-300 ease-in-out ${openSections.security ? 'max-h-[300px] opacity-100' : 'max-h-0 opacity-0 overflow-hidden'}`}>
+          <div className={`transition-all duration-300 ease-in-out ${openSections.security ? 'max-h-[600px] opacity-100' : 'max-h-0 opacity-0 overflow-hidden'}`}>
             <div className="p-6 pt-0 border-t border-[rgba(139,92,246,0.1)] mt-2 space-y-4">
               <button onClick={() => setShowDobModal(true)} className="w-full flex items-center p-4 rounded-xl bg-[#16162a] border border-[rgba(139,92,246,0.15)] hover:border-purple-500/40 transition-colors">
                 <div className="w-10 h-10 rounded-full bg-purple-500/10 flex items-center justify-center mr-3"><CalendarClock className="w-5 h-5 text-purple-400" /></div>
@@ -820,7 +966,7 @@ export default function ProfilePage() {
       </div>
 
       {uploadPreview && (
-        <div className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex items-center justify-center p-6" onClick={() => setUploadPreview(null)}>
+        <Portal><div className="back-button-intercept fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex items-center justify-center p-6" onClick={() => setUploadPreview(null)}>
           <div className="glass-strong rounded-2xl p-6 max-w-sm w-full animate-fade-in-up" onClick={e => e.stopPropagation()}>
             <div className="flex justify-between items-center mb-6">
               <h3 className="text-lg font-bold font-heading">Nova Foto</h3>
@@ -839,41 +985,56 @@ export default function ProfilePage() {
               </button>
             </div>
           </div>
-        </div>
+        </div></Portal>
       )}
 
       {showPasswordModal && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-6" onClick={() => setShowPasswordModal(false)}>
+        <Portal><div className="back-button-intercept fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-6" onClick={() => setShowPasswordModal(false)}>
           <div className="glass-strong rounded-2xl p-6 max-w-sm w-full" onClick={e => e.stopPropagation()}>
             <div className="flex justify-between items-center mb-6"><h3 className="text-lg font-bold">Alterar Senha</h3><X className="w-5 h-5 cursor-pointer text-gray-400" onClick={() => setShowPasswordModal(false)}/></div>
             <form onSubmit={handleChangePassword} className="space-y-4">
               <input type="password" placeholder="Senha Atual" required className="input-field w-full text-sm" value={passwordData.current_password} onChange={e => setPasswordData({...passwordData, current_password: e.target.value})} />
-              <input type="password" placeholder="Nova Senha" required className="input-field w-full text-sm" value={passwordData.new_password} onChange={e => setPasswordData({...passwordData, new_password: e.target.value})} />
+              <input type="password" placeholder="Nova Senha" required autoComplete="new-password" className="input-field w-full text-sm" value={passwordData.new_password} onChange={e => setPasswordData({...passwordData, new_password: e.target.value})} />
+              <p className="text-xs text-gray-500">Ao trocar a senha, os outros aparelhos são desconectados.</p>
               <button type="submit" disabled={isChangingPassword} className="w-full btn-primary !py-3 flex justify-center">{isChangingPassword ? <Loader2 className="w-5 h-5 animate-spin"/> : 'Confirmar'}</button>
             </form>
           </div>
-        </div>
+        </div></Portal>
       )}
 
       {showDeleteModal && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-6" onClick={() => setShowDeleteModal(false)}>
+        <Portal><div className="back-button-intercept fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-6" onClick={() => { setShowDeleteModal(false); setDeletePassword(''); }}>
           <div className="glass-strong border border-red-500/20 rounded-2xl p-6 max-w-sm w-full" onClick={e => e.stopPropagation()}>
             <div className="flex items-center gap-3 mb-4"><div className="w-10 h-10 rounded-full bg-red-500/20 flex items-center justify-center"><AlertTriangle className="w-5 h-5 text-red-500" /></div><h3 className="text-lg font-bold text-red-400">Excluir Conta?</h3></div>
-            <p className="text-gray-300 text-sm mb-6">Esta ação é <strong>permanente e irreversível</strong>.</p>
-            <div className="flex gap-3">
-              <button onClick={() => setShowDeleteModal(false)} className="btn-secondary flex-1 !py-3">Cancelar</button>
-              <button onClick={handleDeleteAccount} disabled={isDeleting} className="flex-1 py-3 rounded-full bg-red-600 text-white font-semibold hover:bg-red-500 transition-colors flex justify-center">{isDeleting ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Excluir'}</button>
-            </div>
+            <p className="text-gray-300 text-sm mb-4">Esta ação é <strong>permanente e irreversível</strong>. Seu perfil, fotos, match e conversas serão apagados.</p>
+            <form onSubmit={handleDeleteAccount}>
+              <input
+                type="password"
+                placeholder="Digite sua senha para confirmar"
+                className="input-field w-full text-sm mb-4"
+                value={deletePassword}
+                onChange={(e) => setDeletePassword(e.target.value)}
+                autoComplete="current-password"
+                required
+              />
+              <div className="flex gap-3">
+                <button type="button" onClick={() => { setShowDeleteModal(false); setDeletePassword(''); }} className="btn-secondary flex-1 !py-3">Cancelar</button>
+                <button type="submit" disabled={isDeleting || !deletePassword} className="flex-1 py-3 rounded-full bg-red-600 text-white font-semibold hover:bg-red-500 transition-colors flex justify-center disabled:opacity-50">{isDeleting ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Excluir'}</button>
+              </div>
+            </form>
           </div>
-        </div>
+        </div></Portal>
       )}
 
       {showPreviewModal && (
-        <ProfilePreviewModal profile={profile} onClose={() => setShowPreviewModal(false)} />
+        <ProfilePreviewModal
+          profile={{ ...profile, age: ageFromDob(user?.date_of_birth), is_verified: user?.is_verified }}
+          onClose={() => setShowPreviewModal(false)}
+        />
       )}
 
       {captionModalPhoto && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-6" onClick={() => setCaptionModalPhoto(null)}>
+        <Portal><div className="back-button-intercept fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-6" onClick={() => setCaptionModalPhoto(null)}>
           <div className="glass-strong rounded-2xl p-6 max-w-sm w-full" onClick={e => e.stopPropagation()}>
             <div className="flex justify-between items-center mb-6"><h3 className="text-lg font-bold">Editar Legenda</h3><X className="w-5 h-5 cursor-pointer text-gray-400" onClick={() => setCaptionModalPhoto(null)}/></div>
             <form onSubmit={handleSaveCaption} className="space-y-4">
@@ -881,11 +1042,11 @@ export default function ProfilePage() {
               <button type="submit" className="w-full btn-primary !py-3 flex justify-center">Salvar</button>
             </form>
           </div>
-        </div>
+        </div></Portal>
       )}
 
       {showPromptModal && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-6" onClick={() => setShowPromptModal(false)}>
+        <Portal><div className="back-button-intercept fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-6" onClick={() => setShowPromptModal(false)}>
           <div className="bg-[#0a0a0f] border border-[rgba(139,92,246,0.2)] rounded-2xl p-6 max-w-md w-full max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
             <div className="flex justify-between items-center mb-6"><h3 className="text-lg font-bold font-heading">{promptData.id ? 'Editar Prompt' : 'Adicionar Prompt'}</h3><X className="w-5 h-5 cursor-pointer text-gray-400" onClick={() => setShowPromptModal(false)}/></div>
             <form onSubmit={handleSavePrompt} className="space-y-4">
@@ -917,11 +1078,11 @@ export default function ProfilePage() {
               <button type="submit" className="w-full btn-primary !py-3 flex justify-center">Salvar</button>
             </form>
           </div>
-        </div>
+        </div></Portal>
       )}
 
       {showDobModal && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-6" onClick={() => setShowDobModal(false)}>
+        <Portal><div className="back-button-intercept fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-6" onClick={() => setShowDobModal(false)}>
           <div className="glass-strong rounded-2xl p-6 max-w-sm w-full" onClick={e => e.stopPropagation()}>
             <div className="flex justify-between items-center mb-6"><h3 className="text-lg font-bold">Data de Nascimento</h3><X className="w-5 h-5 cursor-pointer text-gray-400" onClick={() => setShowDobModal(false)}/></div>
             {dobCooldown ? (
@@ -949,7 +1110,7 @@ export default function ProfilePage() {
               </form>
             )}
           </div>
-        </div>
+        </div></Portal>
       )}
     </AppLayout>
   );

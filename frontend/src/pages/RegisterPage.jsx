@@ -78,7 +78,10 @@ export default function RegisterPage() {
         </div>
 
         {/* Back */}
-        <div className="relative z-10 p-6 flex-shrink-0">
+        <div 
+          className="relative z-10 p-6 flex-shrink-0"
+          style={{ paddingTop: 'calc(var(--sat, env(safe-area-inset-top)) + 24px)' }}
+        >
           <Link to="/" className="inline-flex items-center gap-2 text-gray-400 hover:text-gray-100 transition-colors">
             <ArrowLeft className="w-5 h-5" />
             <span className="text-sm font-medium">Voltar</span>
@@ -86,7 +89,10 @@ export default function RegisterPage() {
         </div>
 
         {/* Form Container */}
-        <div className="relative z-10 flex-1 flex items-center justify-center px-6 pb-12">
+        <div 
+          className="relative z-10 flex-1 flex items-center justify-center px-6 pb-12"
+          style={{ paddingBottom: 'calc(var(--sab, env(safe-area-inset-bottom)) + 48px)' }}
+        >
           <div className="w-full max-w-sm animate-fade-in-up">
             {/* Header */}
             <div className="text-center mb-8 lg:text-left">

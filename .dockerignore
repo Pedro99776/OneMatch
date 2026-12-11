@@ -21,4 +21,5 @@ node_modules/
 
 # Arquivos locais desnecessários na nuvem
 media/
+private_media/
 .agents/

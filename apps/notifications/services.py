@@ -1,5 +1,7 @@
-import os
+import json
 import logging
+import os
+
 import firebase_admin
 from firebase_admin import credentials, messaging
 
@@ -7,36 +9,55 @@ logger = logging.getLogger(__name__)
 
 # Inicializa o Firebase Admin SDK (apenas uma vez)
 _firebase_app = None
+_firebase_unavailable = False
+
+
+def _load_credentials():
+    """
+    Ordem de busca da credencial do Firebase Admin:
+      1. FIREBASE_CREDENTIALS_JSON: conteúdo do JSON (ideal para o Secret
+         Manager do Cloud Run exposto como variável de ambiente);
+      2. FIREBASE_CREDENTIALS_PATH: caminho de um arquivo (uso local, ou
+         secret montado como arquivo).
+    """
+    raw_json = os.environ.get('FIREBASE_CREDENTIALS_JSON')
+    if raw_json:
+        try:
+            return credentials.Certificate(json.loads(raw_json))
+        except (ValueError, TypeError) as e:
+            logger.error(f"FIREBASE_CREDENTIALS_JSON inválido: {e}")
+            return None
+
+    cred_path = os.environ.get('FIREBASE_CREDENTIALS_PATH')
+    if cred_path and os.path.exists(cred_path):
+        return credentials.Certificate(cred_path)
+
+    if cred_path:
+        logger.warning(f"Arquivo de credenciais Firebase não encontrado: {cred_path}")
+    else:
+        logger.warning("Credenciais do Firebase não configuradas. Push notifications desativadas.")
+    return None
 
 
 def _get_firebase_app():
     """Retorna a instância do Firebase Admin, inicializando se necessário."""
-    global _firebase_app
+    global _firebase_app, _firebase_unavailable
     if _firebase_app is not None:
         return _firebase_app
-
-    cred_path = os.environ.get('FIREBASE_CREDENTIALS_PATH')
-    if not cred_path:
-        logger.warning(
-            "FIREBASE_CREDENTIALS_PATH não configurado. "
-            "Push notifications não serão enviadas."
-        )
-        return None
-
-    if not os.path.exists(cred_path):
-        logger.warning(
-            f"Arquivo de credenciais Firebase não encontrado: {cred_path}. "
-            "Push notifications não serão enviadas."
-        )
+    if _firebase_unavailable:
         return None
 
     try:
-        cred = credentials.Certificate(cred_path)
+        cred = _load_credentials()
+        if cred is None:
+            _firebase_unavailable = True
+            return None
         _firebase_app = firebase_admin.initialize_app(cred)
         logger.info("Firebase Admin SDK inicializado com sucesso.")
         return _firebase_app
     except Exception as e:
         logger.error(f"Erro ao inicializar Firebase Admin SDK: {e}")
+        _firebase_unavailable = True
         return None
 
 
@@ -61,7 +82,7 @@ def send_push_to_user(user, title, body, data=None):
     )
 
     if not tokens:
-        logger.debug(f"Nenhum device token ativo para {user.email}")
+        logger.debug(f"Nenhum device token ativo para o usuário {user.pk}")
         return
 
     # Converte data values para string (FCM exige strings)
@@ -96,7 +117,7 @@ def send_push_to_user(user, title, body, data=None):
     try:
         response = messaging.send_each_for_multicast(message, app=app)
         logger.info(
-            f"Push enviado para {user.email}: "
+            f"Push para o usuário {user.pk}: "
             f"{response.success_count} sucesso, {response.failure_count} falha"
         )
 
@@ -117,4 +138,4 @@ def send_push_to_user(user, title, body, data=None):
                             f"Token desativado (erro {error_code}): {tokens[idx][:20]}..."
                         )
     except Exception as e:
-        logger.error(f"Erro ao enviar push para {user.email}: {e}")
+        logger.error(f"Erro ao enviar push para o usuário {user.pk}: {e}")

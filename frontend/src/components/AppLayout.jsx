@@ -18,7 +18,6 @@ export default function AppLayout({ children, disableScroll = false }) {
       icon: MessageCircle,
       label: 'Chat',
       disabled: !profile?.has_active_match,
-      badge: profile?.has_active_match,
     },
     {
       to: '/profile',

@@ -1,52 +1,62 @@
-import os
-import django
+import logging
 from urllib.parse import parse_qs
+
 from channels.db import database_sync_to_async
-from django.contrib.auth.models import AnonymousUser
-from rest_framework_simplejwt.tokens import UntypedToken
-from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
-from jwt import decode as jwt_decode
-from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import AnonymousUser
+from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
+from rest_framework_simplejwt.tokens import AccessToken
+
+from apps.accounts.tokens import user_from_ws_ticket
 
 User = get_user_model()
+logger = logging.getLogger(__name__)
+
+
+@database_sync_to_async
+def get_user_from_ticket(ticket):
+    return user_from_ws_ticket(ticket) or AnonymousUser()
+
 
 @database_sync_to_async
 def get_user_from_token(token_key):
+    """
+    Compatibilidade com versões antigas do app, que mandam o JWT na URL.
+    Versões novas usam ?ticket= (ver apps/accounts/tokens.py).
+    """
     try:
-        # Verifica se o token é válido
-        UntypedToken(token_key)
-        # Extrai os dados do payload
-        decoded_data = jwt_decode(token_key, settings.SECRET_KEY, algorithms=["HS256"])
-        # select_related('profile') evita consultas síncronas bloqueantes dentro do AsyncWebsocketConsumer
-        user = User.objects.select_related('profile').get(id=decoded_data["user_id"])
-        return user
-    except (InvalidToken, TokenError, Exception) as e:
-        import traceback
-        traceback.print_exc()
-        print(f"ERRO AO DECODIFICAR TOKEN NO WEBSOCKET: {e}")
+        access = AccessToken(token_key)
+        return (
+            User.objects.select_related('profile')
+            .filter(id=access['user_id'], is_active=True)
+            .first()
+        ) or AnonymousUser()
+    except (InvalidToken, TokenError, KeyError):
+        logger.debug('WebSocket recusado: token inválido ou expirado')
         return AnonymousUser()
+
 
 class JWTAuthMiddleware:
     """
-    Middleware customizado que lê o JWT da query string do WebSocket
-    Exemplo: ws://localhost:8000/ws/chat/1/?token=ey...
+    Autentica o WebSocket pela query string:
+      ws://host/ws/chat/1/?ticket=<ticket de 60s>   (preferido)
+      ws://host/ws/chat/1/?token=<access JWT>       (legado)
     """
     def __init__(self, inner):
         self.inner = inner
 
     async def __call__(self, scope, receive, send):
-        query_string = scope.get('query_string', b'').decode()
-        query_params = parse_qs(query_string)
-        
-        token = query_params.get('token')
-        if token:
-            token = token[0]
-            scope['user'] = await get_user_from_token(token)
+        params = parse_qs(scope.get('query_string', b'').decode())
+
+        if params.get('ticket'):
+            scope['user'] = await get_user_from_ticket(params['ticket'][0])
+        elif params.get('token'):
+            scope['user'] = await get_user_from_token(params['token'][0])
         else:
             scope['user'] = AnonymousUser()
-            
+
         return await self.inner(scope, receive, send)
+
 
 def JWTAuthMiddlewareStack(inner):
     return JWTAuthMiddleware(inner)

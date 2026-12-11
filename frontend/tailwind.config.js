@@ -33,7 +33,7 @@ export default {
       keyframes: {
         fadeInUp: {
           '0%': { opacity: '0', transform: 'translateY(20px)' },
-          '100%': { opacity: '1', transform: 'translateY(0)' },
+          '100%': { opacity: '1', transform: 'none' },
         },
         fadeIn: {
           '0%': { opacity: '0' },
@@ -41,7 +41,7 @@ export default {
         },
         slideInRight: {
           '0%': { opacity: '0', transform: 'translateX(30px)' },
-          '100%': { opacity: '1', transform: 'translateX(0)' },
+          '100%': { opacity: '1', transform: 'none' },
         },
         'pulse-glow': {
           '0%, 100%': { boxShadow: '0 0 20px rgba(139,92,246,0.3)' },
@@ -61,7 +61,7 @@ export default {
         'match-celebration': {
           '0%': { transform: 'scale(0)', opacity: '0' },
           '50%': { transform: 'scale(1.2)' },
-          '100%': { transform: 'scale(1)', opacity: '1' },
+          '100%': { transform: 'none', opacity: '1' },
         },
         'card-swipe-right': {
           to: { transform: 'translateX(150%) rotate(20deg)', opacity: '0' },

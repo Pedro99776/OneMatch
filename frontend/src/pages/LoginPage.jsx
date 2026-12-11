@@ -53,7 +53,10 @@ export default function LoginPage() {
         </div>
 
         {/* Form Container */}
-        <div className="relative z-10 flex-1 flex items-center justify-center px-6 pb-12">
+        <div 
+          className="relative z-10 flex-1 flex items-center justify-center px-6 pb-12"
+          style={{ paddingBottom: 'calc(var(--sab, env(safe-area-inset-bottom)) + 48px)' }}
+        >
           <div className="w-full max-w-sm animate-fade-in-up">
             {/* Header */}
             <div className="text-center mb-10 lg:text-left">
@@ -84,6 +87,7 @@ export default function LoginPage() {
                   onChange={(e) => { setEmail(e.target.value); setError(null); }}
                   placeholder="seu@email.com"
                   className="input-field !pl-12"
+                  autoComplete="email"
                   required
                 />
               </div>
@@ -101,16 +105,24 @@ export default function LoginPage() {
                   onChange={(e) => { setPassword(e.target.value); setError(null); }}
                   placeholder="Sua senha"
                   className="input-field !pl-12 !pr-12"
+                  autoComplete="current-password"
                   required
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
+                  aria-label={showPassword ? 'Esconder senha' : 'Mostrar senha'}
                   className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-100 transition-colors"
                 >
                   {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                 </button>
               </div>
+            </div>
+
+            <div className="flex justify-end -mt-2">
+              <Link to="/forgot-password" className="text-sm text-purple-400 hover:text-purple-300 transition-colors">
+                Esqueci minha senha
+              </Link>
             </div>
 
             {/* Submit */}

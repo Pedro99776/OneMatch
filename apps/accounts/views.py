@@ -3,9 +3,14 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.throttling import ScopedRateThrottle
 from django.contrib.auth import get_user_model
-import mimetypes
-from .models import Profile, ProfilePhoto, ProfilePrompt, DeviceToken
-from .serializers import UserSerializer, ProfileSerializer, ProfilePhotoSerializer, ProfilePromptSerializer, DeviceTokenSerializer
+from .models import Profile, ProfilePhoto, ProfilePrompt, DeviceToken, EmailCode, VerificationRequest
+from . import email_codes
+from .serializers import (
+    UserSerializer, ProfileSerializer, ProfilePhotoSerializer, ProfilePhotoUpdateSerializer,
+    ProfilePromptSerializer, DeviceTokenSerializer,
+)
+from .tokens import issue_tokens, make_ws_ticket, revoke_all_refresh_tokens
+from .validators import PhotoError, birth_date_error, clean_profile_photo
 
 User = get_user_model()
 
@@ -28,6 +33,8 @@ class MeView(APIView):
             'has_profile': has_profile,
             'date_of_birth': user.date_of_birth,
             'last_birth_date_change': user.last_birth_date_change,
+            'email_verified': user.email_verified,
+            'is_verified': user.is_verified,
         })
         
     def patch(self, request):
@@ -46,7 +53,17 @@ class MeView(APIView):
                         status=status.HTTP_400_BAD_REQUEST
                     )
             
-            user.date_of_birth = request.data['date_of_birth']
+            from datetime import date
+            try:
+                birth_date = date.fromisoformat(str(request.data['date_of_birth']))
+            except ValueError:
+                return Response({"error": "Data de nascimento inválida."}, status=status.HTTP_400_BAD_REQUEST)
+
+            error = birth_date_error(birth_date)
+            if error:
+                return Response({"error": error}, status=status.HTTP_400_BAD_REQUEST)
+
+            user.date_of_birth = birth_date
             user.last_birth_date_change = timezone.now()
             user.save()
             return Response({'status': 'updated', 'last_birth_date_change': user.last_birth_date_change})
@@ -64,6 +81,10 @@ class ProfileView(generics.RetrieveUpdateAPIView):
     permission_classes = (permissions.IsAuthenticated,)
     
     def get_object(self):
+        # Match sem primeira mensagem em 48 h expira aqui também, para o
+        # has_active_match devolvido já estar correto.
+        from apps.matching.services import expire_due_match_for
+        expire_due_match_for(self.request.user)
         # Retorna o perfil do usuário logado ou cria um vazio
         profile, created = Profile.objects.get_or_create(
             user=self.request.user,
@@ -88,39 +109,70 @@ class ProfilePhotoUploadView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
             
-        # Validação de tamanho e tipo do arquivo
-        photo = request.FILES.get('photo')
-        if photo:
-            if photo.size > 5 * 1024 * 1024:
-                return Response({"error": "A imagem não pode ultrapassar 5MB."}, status=status.HTTP_400_BAD_REQUEST)
-                
-            mime_type, _ = mimetypes.guess_type(photo.name)
-            allowed_types = ['image/jpeg', 'image/png', 'image/webp']
-            if not mime_type or mime_type not in allowed_types:
-                return Response({"error": "Apenas imagens JPG, PNG ou WEBP são permitidas."}, status=status.HTTP_400_BAD_REQUEST)
-            
-            # Validação real do conteúdo com Pillow
-            try:
-                from PIL import Image
-                img = Image.open(photo)
-                img.verify()
-                # Retorna o ponteiro do arquivo para o início após o verify
-                photo.seek(0)
-            except Exception:
-                return Response({"error": "O arquivo enviado não é uma imagem válida."}, status=status.HTTP_400_BAD_REQUEST)
-            
+        # O app envia o arquivo no campo 'image' (mesmo nome do model)
+        photo = request.FILES.get('image')
+        if not photo:
+            return Response({"error": "Nenhuma imagem enviada."}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Valida pelo conteúdo real e regrava sem metadados EXIF (GPS)
+        try:
+            clean_photo = clean_profile_photo(photo)
+        except PhotoError as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
         serializer = ProfilePhotoSerializer(data=request.data)
         if serializer.is_valid():
-            serializer.save(profile=profile)
+            existing = profile.photos.all()
+            # A primeira foto é sempre a principal; só pode haver uma principal
+            make_primary = not existing.exists() or serializer.validated_data.get('is_primary', False)
+            if make_primary:
+                existing.update(is_primary=False)
+            next_order = (max((p.order for p in existing), default=-1) + 1)
+            serializer.save(
+                profile=profile, image=clean_photo,
+                is_primary=make_primary, order=0 if make_primary else next_order,
+            )
+            if make_primary:
+                _move_photo_to_front(profile, serializer.instance)
             return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 class ProfilePhotoUpdateDeleteView(generics.RetrieveUpdateDestroyAPIView):
     permission_classes = (permissions.IsAuthenticated,)
-    serializer_class = ProfilePhotoSerializer
+    # Imagem só leitura aqui: trocar o arquivo exige passar pelo upload validado
+    serializer_class = ProfilePhotoUpdateSerializer
     
     def get_queryset(self):
         return ProfilePhoto.objects.filter(profile=self.request.user.profile)
+
+    def perform_update(self, serializer):
+        becomes_primary = serializer.validated_data.get('is_primary') is True
+        if serializer.validated_data.get('is_primary') is False and serializer.instance.is_primary:
+            # Não dá para ficar sem foto principal: ignora o "desmarcar"
+            serializer.validated_data.pop('is_primary')
+        photo = serializer.save()
+        if becomes_primary:
+            ProfilePhoto.objects.filter(profile=photo.profile).exclude(pk=photo.pk).update(is_primary=False)
+            _move_photo_to_front(photo.profile, photo)
+
+    def perform_destroy(self, instance):
+        profile, was_primary = instance.profile, instance.is_primary
+        instance.image.delete(save=False)  # apaga o arquivo do storage também
+        instance.delete()
+        if was_primary:
+            first = profile.photos.order_by('order').first()
+            if first:
+                first.is_primary = True
+                first.save(update_fields=['is_primary'])
+
+
+def _move_photo_to_front(profile, photo):
+    """Coloca a foto na posição 0 e renumera as demais mantendo a ordem."""
+    others = list(profile.photos.exclude(pk=photo.pk).order_by('order', 'id'))
+    photo.order = 0
+    for idx, other in enumerate(others, start=1):
+        other.order = idx
+    ProfilePhoto.objects.bulk_update([photo, *others], ['order'])
 
 
 class ProfilePhotoReorderView(APIView):
@@ -148,7 +200,11 @@ class ProfilePhotoReorderView(APIView):
                 
         if photos_to_update:
             ProfilePhoto.objects.bulk_update(photos_to_update, ['order'])
-                
+            # A primeira da ordem é sempre a foto principal
+            first = profile.photos.order_by('order', 'id').first()
+            profile.photos.exclude(pk=first.pk).update(is_primary=False)
+            profile.photos.filter(pk=first.pk).update(is_primary=True)
+
         return Response({"status": "Reordenado com sucesso."})
 
 
@@ -199,7 +255,45 @@ class ChangePasswordView(APIView):
 
         user.set_password(new_password)
         user.save()
-        return Response({"success": "Senha alterada com sucesso."}, status=status.HTTP_200_OK)
+
+        # Encerra a sessão nos outros aparelhos e entrega tokens novos para este
+        revoke_all_refresh_tokens(user)
+        return Response(
+            {"success": "Senha alterada com sucesso.", **issue_tokens(user)},
+            status=status.HTTP_200_OK,
+        )
+
+
+class LogoutView(APIView):
+    """Revoga o refresh token deste aparelho (ou de todos, com all_devices=true)."""
+    permission_classes = (permissions.IsAuthenticated,)
+
+    def post(self, request):
+        from rest_framework_simplejwt.exceptions import TokenError
+        from rest_framework_simplejwt.tokens import RefreshToken
+
+        if request.data.get('all_devices'):
+            revoke_all_refresh_tokens(request.user)
+            return Response(status=status.HTTP_204_NO_CONTENT)
+
+        refresh = request.data.get('refresh')
+        if refresh:
+            try:
+                token = RefreshToken(refresh)
+                # O simplejwt grava o user_id como texto
+                if str(token.get('user_id')) == str(request.user.id):
+                    token.blacklist()
+            except TokenError:
+                pass  # já expirado ou revogado: o objetivo (sair) já está cumprido
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class WebSocketTicketView(APIView):
+    """Ticket de 60 s para abrir o WebSocket sem colocar o JWT na URL."""
+    permission_classes = (permissions.IsAuthenticated,)
+
+    def post(self, request):
+        return Response({'ticket': make_ws_ticket(request.user)})
 
 
 class DeleteAccountView(APIView):
@@ -255,3 +349,175 @@ class DeviceTokenView(APIView):
             serializer.data,
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK
         )
+
+    def delete(self, request):
+        """Desativa o token (logout) para parar de enviar pushes a este aparelho."""
+        token = request.data.get('token')
+        if not token:
+            return Response({"error": "token é obrigatório."}, status=status.HTTP_400_BAD_REQUEST)
+
+        DeviceToken.objects.filter(token=token, user=request.user).update(is_active=False)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+# =============================================
+# Códigos por e-mail
+# =============================================
+
+def _find_user_by_email(email):
+    email = (email or '').strip()
+    if not email:
+        return None
+    return User.objects.filter(email__iexact=email, is_active=True).first()
+
+
+class PasswordResetRequestView(APIView):
+    """
+    Envia um código de 6 dígitos para o e-mail. Responde sempre igual, exista a
+    conta ou não, para não revelar quem está cadastrado.
+    """
+    permission_classes = (permissions.AllowAny,)
+    authentication_classes = ()
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'email_code'
+
+    def post(self, request):
+        user = _find_user_by_email(request.data.get('email'))
+        if user is not None:
+            email_codes.issue_code(user, EmailCode.PURPOSE_PASSWORD_RESET)
+        return Response({'detail': 'Se houver uma conta com este e-mail, enviamos um código.'})
+
+
+class PasswordResetConfirmView(APIView):
+    """Troca a senha com o código recebido e desconecta todos os aparelhos."""
+    permission_classes = (permissions.AllowAny,)
+    authentication_classes = ()
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'login'
+
+    def post(self, request):
+        new_password = request.data.get('new_password') or ''
+        if not new_password:
+            return Response({'error': 'Informe a nova senha.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        user = _find_user_by_email(request.data.get('email'))
+        if user is None or not email_codes.consume_code(
+            user, EmailCode.PURPOSE_PASSWORD_RESET, request.data.get('code'),
+        ):
+            return Response(
+                {'error': 'Código inválido ou expirado. Peça um novo código.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Sem regras de força de senha: mesma política do cadastro.
+        user.set_password(new_password)
+        # Quem recebeu o código no e-mail provou que o e-mail é dele.
+        user.email_verified = True
+        user.save(update_fields=['password', 'email_verified'])
+        revoke_all_refresh_tokens(user)
+        return Response({'detail': 'Senha redefinida. Entre com a nova senha.'})
+
+
+class EmailVerificationRequestView(APIView):
+    permission_classes = (permissions.IsAuthenticated,)
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'email_code'
+
+    def post(self, request):
+        if request.user.email_verified:
+            return Response({'detail': 'Seu e-mail já está confirmado.', 'email_verified': True})
+        email_codes.issue_code(request.user, EmailCode.PURPOSE_VERIFY_EMAIL)
+        return Response({'detail': 'Enviamos um código para o seu e-mail.', 'email_verified': False})
+
+
+class EmailVerificationConfirmView(APIView):
+    permission_classes = (permissions.IsAuthenticated,)
+
+    def post(self, request):
+        user = request.user
+        if user.email_verified:
+            return Response({'email_verified': True})
+        if not email_codes.consume_code(user, EmailCode.PURPOSE_VERIFY_EMAIL, request.data.get('code')):
+            return Response(
+                {'error': 'Código inválido ou expirado.'}, status=status.HTTP_400_BAD_REQUEST,
+            )
+        user.email_verified = True
+        user.save(update_fields=['email_verified'])
+        return Response({'email_verified': True})
+
+
+# =============================================
+# Verificação de identidade por selfie
+# =============================================
+
+VERIFICATION_GESTURES = [
+    'Faça um joinha 👍 com a mão direita',
+    'Mostre dois dedos ✌️ ao lado do rosto',
+    'Coloque a mão aberta 🖐️ ao lado do rosto',
+    'Aponte para o seu queixo ☝️',
+    'Faça um "ok" 👌 com a mão esquerda',
+]
+
+
+def _verification_payload(user):
+    last = user.verification_requests.order_by('-created_at').first()
+    if user.is_verified:
+        state = 'approved'
+    elif last is None:
+        state = 'none'
+    else:
+        state = last.status
+    import secrets
+    return {
+        'status': state,
+        'is_verified': user.is_verified,
+        'rejection_reason': last.rejection_reason if last and last.status == VerificationRequest.STATUS_REJECTED else '',
+        'submitted_at': last.created_at if last else None,
+        # Gesto sorteado para o próximo envio (o app mostra antes da câmera)
+        'gesture': secrets.choice(VERIFICATION_GESTURES),
+    }
+
+
+class VerificationView(APIView):
+    """GET: situação da verificação. POST: envia selfie + gesto pedido."""
+    permission_classes = (permissions.IsAuthenticated,)
+
+    def get_throttles(self):
+        if self.request.method == 'POST':
+            self.throttle_scope = 'verification'
+            return [ScopedRateThrottle()]
+        return super().get_throttles()
+
+    def get(self, request):
+        return Response(_verification_payload(request.user))
+
+    def post(self, request):
+        user = request.user
+        if user.is_verified:
+            return Response({'error': 'Seu perfil já é verificado.'}, status=status.HTTP_400_BAD_REQUEST)
+        if user.verification_requests.filter(status=VerificationRequest.STATUS_PENDING).exists():
+            return Response(
+                {'error': 'Já existe uma verificação em análise. Aguarde a resposta.'},
+                status=status.HTTP_409_CONFLICT,
+            )
+        profile = getattr(user, 'profile', None)
+        if profile is None or not profile.photos.exists():
+            return Response(
+                {'error': 'Adicione ao menos uma foto ao perfil antes de pedir a verificação.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        gesture = (request.data.get('gesture') or '').strip()
+        if gesture not in VERIFICATION_GESTURES:
+            return Response({'error': 'Gesto inválido. Recarregue a tela.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        selfie = request.FILES.get('selfie')
+        if not selfie:
+            return Response({'error': 'Envie a selfie.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            clean = clean_profile_photo(selfie)
+        except PhotoError as e:
+            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+        VerificationRequest.objects.create(user=user, selfie=clean, gesture=gesture)
+        return Response(_verification_payload(user), status=status.HTTP_201_CREATED)

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { PROMPTS_LIST } from '../../data/promptsList';
 import { Plus, X, MessageSquareQuote } from 'lucide-react';
+import Portal from '../Portal';
 
 export default function StepPrompts({ formData, setFormData }) {
   const [showPromptList, setShowPromptList] = useState(false);
@@ -68,11 +69,11 @@ export default function StepPrompts({ formData, setFormData }) {
 
       {/* Modal with Prompts List */}
       {showPromptList && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex flex-col justify-end animate-fade-in" onClick={() => setShowPromptList(false)}>
+        <Portal><div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex flex-col justify-end animate-fade-in" onClick={() => setShowPromptList(false)}>
           <div className="bg-[#0a0a0f] rounded-t-3xl w-full max-h-[80vh] flex flex-col border-t border-[rgba(139,92,246,0.2)]" onClick={e => e.stopPropagation()}>
             <div className="p-6 border-b border-[rgba(139,92,246,0.1)] flex justify-between items-center">
               <h3 className="text-xl font-bold font-heading">Escolha uma Pergunta</h3>
-              <button onClick={() => setShowPromptList(false)} className="text-gray-500 hover:text-white">
+              <button onClick={() => setShowPromptList(false)} className="back-button-intercept text-gray-500 hover:text-white">
                 <X className="w-6 h-6" />
               </button>
             </div>
@@ -93,7 +94,7 @@ export default function StepPrompts({ formData, setFormData }) {
               )}
             </div>
           </div>
-        </div>
+        </div></Portal>
       )}
     </div>
   );

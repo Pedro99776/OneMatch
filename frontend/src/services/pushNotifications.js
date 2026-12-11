@@ -2,6 +2,28 @@ import { PushNotifications } from '@capacitor/push-notifications';
 import { Capacitor } from '@capacitor/core';
 import api from './api';
 
+// Flag para garantir que os listeners só são registrados UMA vez por sessão
+let _listenersRegistered = false;
+
+// Token FCM do dispositivo na sessão atual (usado para desativar no logout)
+let _currentDeviceToken = null;
+
+/**
+ * Desativa o token do dispositivo no backend para que o usuário que saiu
+ * não continue recebendo pushes (ex.: prévias de mensagens) neste aparelho.
+ * Deve ser chamado ANTES de apagar as credenciais.
+ */
+export async function unregisterPushToken() {
+  const token = _currentDeviceToken;
+  _currentDeviceToken = null;
+  if (!token) return;
+  try {
+    await api.delete('/api/auth/device-token/', { data: { token } });
+  } catch (err) {
+    console.error('Failed to unregister device token:', err);
+  }
+}
+
 /**
  * Inicializa push notifications no dispositivo nativo.
  * - Pede permissão ao usuário
@@ -29,10 +51,14 @@ export async function initPushNotifications() {
     // Registra no FCM/APNs
     await PushNotifications.register();
 
+    // Só registra listeners uma vez (evita duplicatas em re-renders do React)
+    if (_listenersRegistered) return;
+    _listenersRegistered = true;
+
     // Listener: token de registro recebido
     PushNotifications.addListener('registration', async (token) => {
-      console.log('Push registration token:', token.value);
       try {
+        _currentDeviceToken = token.value;
         await registerDeviceToken(token.value, Capacitor.getPlatform());
       } catch (err) {
         console.error('Failed to register device token:', err);
@@ -45,18 +71,23 @@ export async function initPushNotifications() {
     });
 
     // Listener: notificação recebida com app em foreground
-    PushNotifications.addListener('pushNotificationReceived', (notification) => {
-      console.log('Push received in foreground:', notification);
-      // Pode adicionar um toast/banner aqui no futuro
+    PushNotifications.addListener('pushNotificationReceived', () => {
+      // Em primeiro plano as telas já recebem os eventos pelo WebSocket
     });
 
     // Listener: usuário clicou na notificação
     PushNotifications.addListener('pushNotificationActionPerformed', (notification) => {
-      console.log('Push notification tapped:', notification);
       const data = notification.notification.data;
-
-      if (data?.type === 'match_created' || data?.type === 'new_message') {
-        window.location.href = '/chat';
+      // Cada tipo de push abre a tela certa
+      const routes = {
+        match_created: '/chat',
+        new_message: '/chat',
+        match_ended: '/discover', // a tela de "match encerrado" aparece lá
+        verification: '/profile',
+      };
+      const target = routes[data?.type];
+      if (target && window.location.pathname !== target) {
+        window.location.href = target;
       }
     });
   } catch (err) {
