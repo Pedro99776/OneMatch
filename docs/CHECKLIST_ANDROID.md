@@ -40,6 +40,10 @@ Anote a data, o aparelho, a versão do Android e o commit testado.
 - [ ] "digitando…" e "Online agora" aparecem nos dois aparelhos.
 - [ ] Sem internet e voltando: as mensagens pendentes são enviadas e o aviso de offline some sozinho.
 - [ ] O app em segundo plano por 10 min e reaberto: o chat reconecta sem precisar sair.
+- [ ] Calendário no campo de mensagem: os seletores de dia e hora do Android abrem e o teclado não cobre "Enviar proposta".
+- [ ] Encontro topado: vibra de leve nos dois aparelhos.
+- [ ] "Avisar alguém de confiança" abre o compartilhar do Android com o texto pronto (nome, lugar e hora).
+- [ ] Pergunta a dois: a push "respondeu a pergunta a dois" chega com o app fechado e abre o chat.
 
 ## 5. Janelas e gestos
 - [ ] O botão voltar fecha a janela de baixo (filtros, comentário, encerrar) antes de sair da tela.

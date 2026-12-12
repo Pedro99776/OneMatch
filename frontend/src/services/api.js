@@ -194,6 +194,12 @@ export const chatAPI = {
     api.get(`/api/chat/${matchId}/messages/`, {
       params: beforeId ? { before: beforeId } : {},
     }),
+  // Encontro marcado: {place, area, starts_at} -> {message, replaced}
+  proposeDate: (matchId, data) => api.post(`/api/chat/${matchId}/dates/`, data),
+  // action: 'accept' | 'decline' | 'cancel' -> {date}
+  respondDate: (matchId, messageId, action) => api.post(`/api/chat/${matchId}/dates/${messageId}/`, { action }),
+  // Pergunta a dois -> {pair_question}
+  answerPairQuestion: (matchId, answer) => api.post(`/api/chat/${matchId}/pair-question/`, { answer }),
 };
 
 // Segurança entre usuários

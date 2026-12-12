@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { resetBackend, signIn } from '../helpers';
+import { API, PASSWORD, email, resetBackend, signIn } from '../helpers';
 
 /**
  * Regressão visual: compara cada tela com a referência salva em
@@ -75,7 +75,43 @@ test('tela: chat', async ({ page }) => {
   await settle(page);
   // Horários e prazo mudam a cada rodada
   await expect(page).toHaveScreenshot('chat.png', {
-    mask: [page.getByText(/^\d{1,2}:\d{2}$/), page.getByText(/para a primeira mensagem/)],
+    mask: [page.getByText(/^\d{1,2}:\d{2}$/), page.getByText(/para a primeira mensagem/), page.getByText(/^Pergunta a dois · fecha em/)],
+  });
+});
+
+test('tela: chat com encontro combinado', async ({ page }) => {
+  // Bia propõe amanhã às 19h (no fuso do navegador) e o Caio topa, pela API
+  const token = async (who) => {
+    const res = await page.request.post(`${API}/api/auth/login/`, { data: { email: email(who), password: PASSWORD } });
+    return { Authorization: `Bearer ${(await res.json()).access}` };
+  };
+  await signIn(page, 'bia');
+  await page.goto('/chat');
+  await expect(page.getByText('Curiosidade é tudo!')).toBeVisible();
+  const startsAt = await page.evaluate(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    d.setHours(19, 0, 0, 0);
+    return d.toISOString();
+  });
+  const matchId = await page.evaluate(async () => (await (await fetch('/api/chat/current/', {
+    headers: { Authorization: `Bearer ${localStorage.getItem('CapacitorStorage.access_token')}` },
+  })).json()).match.id);
+  const proposal = await page.request.post(`${API}/api/chat/${matchId}/dates/`, {
+    headers: await token('bia'),
+    data: { place: 'Café no sebo do Borges', area: 'Pinheiros, São Paulo', starts_at: startsAt },
+  });
+  const { message } = await proposal.json();
+  await page.request.post(`${API}/api/chat/${matchId}/dates/${message.id}/`, { headers: await token('caio'), data: { action: 'accept' } });
+
+  await expect(page.getByText('Combinado', { exact: true })).toBeVisible();
+  if ((page.viewportSize()?.width || 0) >= 1024) {
+    await page.getByRole('heading', { name: 'Caio', level: 2 }).click();
+    await expect(page.getByText('Os dois confirmaram')).toBeVisible();
+  }
+  await settle(page);
+  await expect(page).toHaveScreenshot('chat-encontro.png', {
+    mask: [page.getByText(/^\d{1,2}:\d{2}$/), page.getByText(/para a primeira mensagem/), page.getByText(/^Pergunta a dois · fecha em/)],
   });
 });
 

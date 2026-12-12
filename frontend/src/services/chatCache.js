@@ -53,6 +53,18 @@ export function applyIncomingMessage(matchId, message) {
   return true;
 }
 
+/**
+ * Card de encontro mudou (topado, recusado, trocado) fora da tela do chat.
+ * patches: {messageId: {status, ...}}
+ */
+export function applyDatePatches(matchId, patches) {
+  if (!chatCache.match || chatCache.match.id !== matchId) return false;
+  chatCache.messages = chatCache.messages.map((m) => (
+    patches[m.id] && m.date ? { ...m, date: { ...m.date, ...patches[m.id] } } : m
+  ));
+  return true;
+}
+
 let prefetching = null;
 
 /** Busca o match atual e as últimas mensagens em segundo plano. */

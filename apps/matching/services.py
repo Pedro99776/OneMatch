@@ -292,10 +292,11 @@ def load_current_match(user):
     """
     Match ativo com tudo o que o app mostra, em poucas consultas:
     - a data da última mensagem de texto vem junto, numa subconsulta;
-    - fotos e perguntas dos dois perfis vêm numa consulta cada.
+    - fotos e perguntas dos dois perfis vêm numa consulta cada;
+    - as respostas da pergunta a dois vêm em subconsultas.
     Já expira o match se o prazo da primeira mensagem passou (retorna None).
     """
-    from apps.chat.models import Message
+    from apps.chat.models import Message, PairAnswer
     from .rules import FIRST_MESSAGE_WINDOW
 
     last_text = (
@@ -305,7 +306,16 @@ def load_current_match(user):
     match = (
         Match.objects.filter((Q(user_1=user) | Q(user_2=user)) & Q(status='active'))
         .select_related('user_1__profile', 'user_2__profile')
-        .annotate(last_text_at=Subquery(last_text))
+        .annotate(
+            last_text_at=Subquery(last_text),
+            # Respostas da pergunta a dois, sem pedido extra ao banco
+            pair_answer_1=Subquery(
+                PairAnswer.objects.filter(match=OuterRef('pk'), user=OuterRef('user_1')).values('text')[:1]
+            ),
+            pair_answer_2=Subquery(
+                PairAnswer.objects.filter(match=OuterRef('pk'), user=OuterRef('user_2')).values('text')[:1]
+            ),
+        )
         .first()
     )
     if not match:

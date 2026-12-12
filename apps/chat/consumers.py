@@ -205,6 +205,9 @@ class ChatConsumer(AsyncWebsocketConsumer):
             'msg_id': event['msg_id'],
             'created_at': event.get('created_at', ''),
             'kind': event.get('kind', Message.KIND_TEXT),
+            # Card do encontro e propostas que ele substituiu
+            'date': event.get('date'),
+            'replaced': event.get('replaced') or [],
             # Só quem enviou precisa do client_id para confirmar a mensagem otimista
             'client_id': event.get('client_id') if event['sender_id'] == self.user.id else None,
         }))
@@ -233,6 +236,23 @@ class ChatConsumer(AsyncWebsocketConsumer):
             'type': 'reaction', 'message_id': event['message_id'],
             'user_id': event['user_id'], 'emoji': event['emoji'],
         }))
+
+    async def date_status(self, event):
+        await self.send(text_data=json.dumps({
+            'type': 'date_status', 'message_id': event['message_id'], 'date': event['date'],
+        }))
+
+    async def pair_question_status(self, event):
+        """Cada um recebe a própria visão: a resposta da outra pessoa só quando as duas existem."""
+        from datetime import datetime
+        from .pair_question import build_state
+
+        answers = event['answers']
+        state = build_state(
+            event['question'], datetime.fromisoformat(event['deadline']),
+            answers.get(str(self.user.id)), answers.get(str(self.other_user_id)),
+        )
+        await self.send(text_data=json.dumps({'type': 'pair_question', 'pair_question': state}))
 
     async def match_ended(self, event):
         """Match encerrado (unmatch, bloqueio ou prazo): avisa o app e fecha."""

@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { markExploreUnlocked } from '../components/nav/useNavItems';
 import {
   Send, ArrowLeft, User, MoreVertical, BadgeCheck, UserX, Flag, DoorOpen, Eye, WifiOff,
-  X,
+  X, CalendarDays,
 } from 'lucide-react';
 import { matchingAPI, chatAPI, safetyAPI, profileAPI, apiErrorMessage } from '../services/api';
 import { createReconnectingSocket, fetchWsTicket } from '../services/realtime';
@@ -21,6 +21,11 @@ import DeadlineRing from '../components/chat/DeadlineRing';
 import TypingDots from '../components/chat/TypingDots';
 import UnmatchModal from '../components/chat/UnmatchModal';
 import MatchEndedScreen from '../components/chat/MatchEndedScreen';
+import DateCard, { UpcomingDate } from '../components/chat/DateCard';
+import DateComposer from '../components/chat/DateComposer';
+import PairQuestion from '../components/chat/PairQuestion';
+import { fieldsFromDate, safetyText, shareSafetyText } from '../services/dates';
+import haptic from '../services/haptics';
 import ReportModal from '../components/safety/ReportModal';
 import Sheet from '../components/ui/Sheet';
 import { Skeleton } from '../components/ui/Skeleton';
@@ -170,6 +175,14 @@ export default function ChatPage() {
   const [showReport, setShowReport] = useState(false);
   const [confirmBlock, setConfirmBlock] = useState(false);
   const [ended, setEnded] = useState(null); // dados do match encerrado pela outra pessoa
+  // Encontro: janela de proposta ({initial, counterTo}), card em ação e confirmação de desmarcar
+  const [composer, setComposer] = useState(null);
+  const [dateBusy, setDateBusy] = useState(null);
+  const [confirmCancel, setConfirmCancel] = useState(null);
+  // Pergunta a dois escondida pela pessoa (por etapa: volta quando algo muda)
+  const [pairDismissed, setPairDismissed] = useState(() => {
+    try { return localStorage.getItem(`onematch-pairq-${chatCache.match?.id}`) || ''; } catch { return ''; }
+  });
 
   const socketRef = useRef(null);
   const listRef = useRef(null);
@@ -191,6 +204,28 @@ export default function ChatPage() {
     setMessages((prev) => {
       const next = typeof updater === 'function' ? updater(prev) : updater;
       chatCache.messages = next;
+      return next;
+    });
+  }, []);
+
+  // Card de encontro: aplica o estado novo (ou só parte dele)
+  const patchDate = useCallback((messageId, date) => {
+    updateMessages((prev) => prev.map((m) => (m.id === messageId && m.date ? { ...m, date: { ...m.date, ...date } } : m)));
+  }, [updateMessages]);
+
+  // Proposta nova substitui as que estavam pendentes
+  const markReplaced = useCallback((ids) => {
+    if (!ids?.length) return;
+    updateMessages((prev) => prev.map((m) => (
+      ids.includes(m.id) && m.date?.status === 'pending' ? { ...m, date: { ...m.date, status: 'replaced' } } : m
+    )));
+  }, [updateMessages]);
+
+  const setPairQuestion = useCallback((pairQuestion) => {
+    setMatch((m) => {
+      if (!m) return m;
+      const next = { ...m, pair_question: pairQuestion };
+      chatCache.match = next;
       return next;
     });
   }, []);
@@ -264,6 +299,7 @@ export default function ChatPage() {
           kind: data.kind || 'text',
           is_read: false,
           reactions: {},
+          date: data.date || null,
         };
         if (data.client_id) {
           clearTimeout(sendTimersRef.current[data.client_id]);
@@ -279,6 +315,7 @@ export default function ChatPage() {
           }
           return mergeMessages(prev, [incoming]);
         });
+        markReplaced(data.replaced);
         if (data.sender_id !== myId) {
           setOtherPresent(true);
           setIsOtherTyping(false);
@@ -322,10 +359,17 @@ export default function ChatPage() {
       case 'match_ended':
         handleMatchEnded(data);
         break;
+      case 'date_status':
+        patchDate(data.message_id, data.date);
+        if (data.date?.status === 'accepted') haptic.light();
+        break;
+      case 'pair_question':
+        setPairQuestion(data.pair_question);
+        break;
       default:
         break;
     }
-  }, [emitMarkRead, handleMatchEnded, markFailed, myId, toast, updateMessages]);
+  }, [emitMarkRead, handleMatchEnded, markFailed, markReplaced, myId, patchDate, setPairQuestion, toast, updateMessages]);
 
   // Mantém o handler mais novo sem recriar o socket
   const socketHandlerRef = useRef(handleSocketMessage);
@@ -425,6 +469,12 @@ export default function ChatPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Pergunta a dois escondida: lembrada por match
+  useEffect(() => {
+    if (!match?.id) return;
+    try { setPairDismissed(localStorage.getItem(`onematch-pairq-${match.id}`) || ''); } catch { /* ignora */ }
+  }, [match?.id]);
+
   // Relógio para o prazo da primeira mensagem
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 30000);
@@ -436,11 +486,22 @@ export default function ChatPage() {
   useEffect(() => {
     setChatUnread(false);
     return onNotification((data) => {
-      if (data.type === 'new_message' && data.message && data.match_id === chatCache.match?.id) {
+      if (data.match_id !== chatCache.match?.id) return;
+      if (data.type === 'new_message' && data.message) {
         updateMessages((prev) => mergeMessages(prev, [data.message]));
+        markReplaced(data.replaced);
+      } else if (data.type === 'date_status') {
+        patchDate(data.message_id, data.date);
+      } else if (data.type === 'pair_question') {
+        // O aviso não traz as respostas: busca a visão desta pessoa
+        chatAPI.getCurrent().then((resp) => {
+          if (resp.status === 200 && resp.data.match?.id === chatCache.match?.id) {
+            setPairQuestion(resp.data.match.pair_question);
+          }
+        }).catch(() => {});
       }
     });
-  }, [updateMessages]);
+  }, [markReplaced, patchDate, setPairQuestion, updateMessages]);
 
   // Marca como lida ao voltar para o app
   useEffect(() => {
@@ -604,6 +665,82 @@ export default function ChatPage() {
     }
   };
 
+  // ------------------------------------------------------------------ encontro
+
+  const submitDate = async (data, rawFields) => {
+    if (!match) return;
+    const counterTo = composer?.counterTo ?? null;
+    setComposer(null);
+    const tempId = newClientId();
+    const temp = {
+      id: tempId,
+      client_id: tempId,
+      content: data.place,
+      sender_id: myId,
+      created_at: new Date().toISOString(),
+      kind: 'date_proposal',
+      is_read: false,
+      reactions: {},
+      status: 'pending',
+      date: { id: null, status: 'pending', proposer_id: myId, responded_at: null, ...data },
+    };
+    stickToBottomRef.current = true;
+    updateMessages((prev) => [...prev, temp]);
+    try {
+      const { data: resp } = await chatAPI.proposeDate(match.id, data);
+      updateMessages((prev) => {
+        const rest = prev.filter((m) => m.client_id !== tempId);
+        // O aviso do socket pode ter chegado antes da resposta
+        if (rest.some((m) => m.id === resp.message.id)) return rest;
+        return mergeMessages(rest, [{ ...resp.message, client_id: tempId }]);
+      });
+      markReplaced(resp.replaced);
+      haptic.light();
+    } catch (err) {
+      updateMessages((prev) => prev.filter((m) => m.client_id !== tempId));
+      toast.error(apiErrorMessage(err, 'Não deu para enviar a proposta.'));
+      setComposer({ initial: rawFields, counterTo });
+    }
+  };
+
+  const respondDate = async (msg, action) => {
+    if (!match || dateBusy) return;
+    const before = msg.date;
+    const optimistic = { accept: 'accepted', decline: 'declined', cancel: 'cancelled' }[action];
+    setDateBusy(msg.id);
+    patchDate(msg.id, { status: optimistic });
+    try {
+      const { data } = await chatAPI.respondDate(match.id, msg.id, action);
+      patchDate(msg.id, data.date);
+      if (action === 'accept') haptic.light();
+      if (action === 'cancel' && before.status === 'accepted') toast.success('Encontro desmarcado.');
+    } catch (err) {
+      patchDate(msg.id, before);
+      toast.error(apiErrorMessage(err, 'Não deu para responder agora.'));
+    } finally {
+      setDateBusy(null);
+    }
+  };
+
+  const warnSomeone = async (msg) => {
+    try {
+      const result = await shareSafetyText(safetyText(msg.date, otherUser?.display_name));
+      if (result === 'copied') toast.success('Texto copiado. Cole na conversa com quem você confia.');
+    } catch {
+      toast.error('Não deu para copiar o texto.');
+    }
+  };
+
+  const answerPair = async (answer) => {
+    try {
+      const { data } = await chatAPI.answerPairQuestion(match.id, answer);
+      setPairQuestion(data.pair_question);
+      if (data.pair_question?.revealed) haptic.light();
+    } catch (err) {
+      throw new Error(apiErrorMessage(err, 'Não deu para enviar. Tente de novo.'));
+    }
+  };
+
   const applySuggestion = (text) => {
     setNewMessage(text);
     requestAnimationFrame(() => {
@@ -652,10 +789,30 @@ export default function ChatPage() {
   const lastReadMineId = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
       const m = messages[i];
-      if (m.sender_id === myId && m.is_read && typeof m.id === 'number' && m.kind !== 'farewell') return m.id;
+      if (m.sender_id === myId && m.is_read && typeof m.id === 'number' && m.kind !== 'farewell' && m.kind !== 'date_proposal') return m.id;
     }
     return null;
   }, [messages, myId]);
+
+  // Próximo encontro combinado (aparece no perfil ao lado, no computador)
+  const upcomingDate = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const d = messages[i].date;
+      if (d?.status === 'accepted' && new Date(d.starts_at).getTime() > now) return d;
+    }
+    return null;
+  }, [messages, now]);
+
+  const pairQuestion = match?.pair_question || null;
+  const pairStage = pairQuestion
+    ? `${pairQuestion.revealed ? 'revealed' : pairQuestion.my_answer ? 'waiting' : 'open'}${pairQuestion.they_answered ? '+' : ''}`
+    : '';
+  const showPair = !!pairQuestion && pairDismissed !== pairStage
+    && (pairQuestion.revealed || new Date(pairQuestion.deadline).getTime() > now);
+  const dismissPair = () => {
+    setPairDismissed(pairStage);
+    try { localStorage.setItem(`onematch-pairq-${match?.id}`, pairStage); } catch { /* sem espaço: só nesta sessão */ }
+  };
 
   const summary = useMemo(() => {
     const exchanged = messages.filter((m) => m.kind !== 'farewell' && m.status !== 'failed').length;
@@ -801,6 +958,15 @@ export default function ChatPage() {
                 Faz uma semana que ninguém escreve. Quer puxar um assunto?
               </div>
             )}
+            {showPair && (
+              <PairQuestion
+                state={pairQuestion}
+                partnerName={otherName}
+                now={now}
+                onAnswer={answerPair}
+                onDismiss={dismissPair}
+              />
+            )}
 
             {/* Mensagens */}
             <div ref={listRef} onScroll={handleScroll} className="flex-1 overflow-y-auto px-4 py-4 overscroll-contain">
@@ -852,6 +1018,20 @@ export default function ChatPage() {
                         <div className="flex-1 h-px bg-line/10" />
                       </div>
                     )}
+                    {msg.kind === 'date_proposal' ? (
+                      <DateCard
+                        msg={msg}
+                        isMine={isMine}
+                        otherName={otherName}
+                        now={now}
+                        busy={dateBusy === msg.id}
+                        animate={animate}
+                        onAccept={() => respondDate(msg, 'accept')}
+                        onOtherTime={() => setComposer({ initial: { ...fieldsFromDate(msg.date), time: '' }, counterTo: msg })}
+                        onCancel={() => (msg.date.status === 'accepted' ? setConfirmCancel(msg) : respondDate(msg, 'cancel'))}
+                        onWarn={() => warnSomeone(msg)}
+                      />
+                    ) : (
                     <MessageBubble
                       msg={msg}
                       isMine={isMine}
@@ -867,6 +1047,7 @@ export default function ChatPage() {
                         ? <OriginQuote msg={msg} myId={myId} me={profile} other={otherUser} />
                         : null}
                     />
+                    )}
                   </div>
                 );
               })}
@@ -896,6 +1077,15 @@ export default function ChatPage() {
               className="flex items-end gap-3 px-4 pt-3 border-t border-line/10 bg-surface-sunken flex-shrink-0"
               style={{ paddingBottom: 'max(0.75rem, calc(var(--sab) + 0.5rem))' }}
             >
+              <button
+                type="button"
+                onClick={() => setComposer({ initial: null, counterTo: null })}
+                className="w-11 h-11 mb-1 -mr-1 rounded-full flex items-center justify-center text-gray-400 hover:text-gray-100 hover:bg-fg/5 transition-colors flex-shrink-0"
+                aria-label="Propor encontro"
+                title="Propor encontro"
+              >
+                <CalendarDays className="w-[22px] h-[22px]" />
+              </button>
               <div className="flex-1 min-w-0">
                 <textarea
                   id="chat-input"
@@ -951,7 +1141,10 @@ export default function ChatPage() {
               </button>
             </div>
             <div className="-mt-[60px]">
-              <ProfileDetails profile={otherUser} />
+              <ProfileDetails
+                profile={otherUser}
+                afterHero={upcomingDate ? <div className="px-5 sm:px-6 pt-5"><UpcomingDate date={upcomingDate} /></div> : null}
+              />
             </div>
           </aside>
         )}
@@ -987,6 +1180,42 @@ export default function ChatPage() {
       >
         <p className="text-sm text-gray-400 leading-relaxed">
           O match é encerrado e vocês não vão mais se ver no app. A pessoa não é avisada do bloqueio. Você pode desbloquear depois em Perfil.
+        </p>
+      </Sheet>
+
+      <DateComposer
+        open={!!composer}
+        initial={composer?.initial || null}
+        partnerName={otherName}
+        onClose={() => setComposer(null)}
+        onSubmit={submitDate}
+        onDecline={composer?.counterTo ? () => {
+          const target = composer.counterTo;
+          setComposer(null);
+          respondDate(target, 'decline');
+        } : null}
+      />
+
+      <Sheet
+        open={!!confirmCancel}
+        onClose={() => setConfirmCancel(null)}
+        title="Desmarcar o encontro?"
+        maxWidth={440}
+        footer={(
+          <div className="flex gap-3">
+            <button type="button" onClick={() => setConfirmCancel(null)} className="btn-secondary flex-1 !py-3"><span>Manter</span></button>
+            <button
+              type="button"
+              onClick={() => { const target = confirmCancel; setConfirmCancel(null); respondDate(target, 'cancel'); }}
+              className="flex-1 min-h-[48px] py-3 rounded-full bg-gray-100 text-canvas font-semibold hover:opacity-90 transition-opacity"
+            >
+              Desmarcar
+            </button>
+          </div>
+        )}
+      >
+        <p className="text-sm text-gray-400 leading-relaxed">
+          {otherName} vê no card que o encontro foi desmarcado. Vocês podem combinar outro quando quiserem.
         </p>
       </Sheet>
 

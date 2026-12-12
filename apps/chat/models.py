@@ -17,10 +17,12 @@ class Message(models.Model):
     KIND_TEXT = 'text'
     KIND_LIKE_COMMENT = 'like_comment'
     KIND_FAREWELL = 'farewell'
+    KIND_DATE = 'date_proposal'
     KIND_CHOICES = [
         (KIND_TEXT, 'Texto'),
         (KIND_LIKE_COMMENT, 'Comentário do like'),
         (KIND_FAREWELL, 'Despedida'),
+        (KIND_DATE, 'Proposta de encontro'),
     ]
 
     conversation = models.ForeignKey(Conversation, on_delete=models.CASCADE, related_name='messages')
@@ -46,3 +48,46 @@ class MessageReaction(models.Model):
 
     class Meta:
         unique_together = ('message', 'user')
+
+
+class DateProposal(models.Model):
+    """
+    Encontro proposto dentro da conversa. Aparece como um card (mensagem do tipo
+    date_proposal) que a outra pessoa aceita ou recusa. Uma proposta nova
+    substitui a que ainda estava pendente ("Outro horário").
+    """
+    STATUS_PENDING = 'pending'
+    STATUS_ACCEPTED = 'accepted'
+    STATUS_DECLINED = 'declined'
+    STATUS_REPLACED = 'replaced'
+    STATUS_CANCELLED = 'cancelled'
+    STATUS_CHOICES = [
+        (STATUS_PENDING, 'Aguardando resposta'),
+        (STATUS_ACCEPTED, 'Combinado'),
+        (STATUS_DECLINED, 'Recusado'),
+        (STATUS_REPLACED, 'Substituído por outra proposta'),
+        (STATUS_CANCELLED, 'Cancelado'),
+    ]
+
+    message = models.OneToOneField(Message, on_delete=models.CASCADE, related_name='date_proposal')
+    proposer = models.ForeignKey(CustomUser, on_delete=models.CASCADE, related_name='date_proposals')
+    place = models.CharField(max_length=80)
+    area = models.CharField(max_length=120, blank=True, default='')
+    starts_at = models.DateTimeField()
+    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default=STATUS_PENDING)
+    responded_at = models.DateTimeField(null=True, blank=True)
+
+
+class PairAnswer(models.Model):
+    """
+    Resposta da "pergunta a dois": nas primeiras 48 h do match os dois respondem
+    a mesma pergunta, e as respostas só aparecem quando os dois responderam.
+    """
+    match = models.ForeignKey(Match, on_delete=models.CASCADE, related_name='pair_answers')
+    user = models.ForeignKey(CustomUser, on_delete=models.CASCADE)
+    question = models.CharField(max_length=200)
+    text = models.CharField(max_length=280)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['match', 'user'], name='pair_answer_once')]

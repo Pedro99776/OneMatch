@@ -73,7 +73,8 @@ consulta custa uma ida e volta de ~140 ms: é isso que mais pesa no tempo de res
 Também confere que o feed não faz uma consulta por perfil.
 
 Limites atuais: `/me` 2, `/profile/me` 6, `/discover/feed` 10, `/matching/current` 4,
-`/chat/current` 6, curtidas recebidas 9, enviadas 6, curtir 10, dar match 14. Se uma chamada ficar mais barata, baixe o limite. Se precisar subir, explique no commit.
+`/chat/current` 6, curtidas recebidas 9, enviadas 6, curtir 10, dar match 14,
+propor encontro 9, responder encontro 7, pergunta a dois 7. Se uma chamada ficar mais barata, baixe o limite. Se precisar subir, explique no commit.
 
 ## Tempo do servidor real
 

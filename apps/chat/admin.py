@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import Conversation, Message, MessageReaction
+from .models import Conversation, DateProposal, Message, MessageReaction, PairAnswer
 
 
 class MessageInline(admin.TabularInline):
@@ -28,3 +28,16 @@ class MessageAdmin(admin.ModelAdmin):
 class MessageReactionAdmin(admin.ModelAdmin):
     list_display = ['message', 'user', 'emoji', 'created_at']
     raw_id_fields = ['message', 'user']
+
+
+@admin.register(DateProposal)
+class DateProposalAdmin(admin.ModelAdmin):
+    list_display = ['message', 'proposer', 'place', 'starts_at', 'status']
+    list_filter = ['status']
+    raw_id_fields = ['message', 'proposer']
+
+
+@admin.register(PairAnswer)
+class PairAnswerAdmin(admin.ModelAdmin):
+    list_display = ['match', 'user', 'question', 'created_at']
+    raw_id_fields = ['match', 'user']

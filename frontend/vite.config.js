@@ -17,6 +17,7 @@ export default defineConfig({
       '/ws': {
         target: api.replace(/^http/, 'ws'),
         ws: true,
+        changeOrigin: true,
       },
       '/media': {
         target: api,

@@ -92,3 +92,33 @@ def test_like_query_budget():
         response = client.post('/api/matching/like/', {'to_user_id': people['marina'].id}, format='json')
     assert response.data['is_match']
     assert len(ctx.captured_queries) <= 14, f'dar match fez {len(ctx.captured_queries)} consultas (limite 14)'
+
+
+@pytest.mark.django_db
+def test_chat_extras_query_budget(monkeypatch):
+    """Propor encontro, responder e a pergunta a dois: cada clique espera essa resposta."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.chat import events
+    from apps.matching.models import Match
+
+    monkeypatch.setattr(events, 'after_commit', lambda *a, **k: None)
+    people = create_e2e_data()
+    match = Match.objects.get(user_1__in=[people['bia'], people['caio']], status='active')
+    bia, caio = _client(people['bia']), _client(people['caio'])
+    when = (timezone.now() + timedelta(days=1)).isoformat()
+
+    def measure(client, url, body, limit, label):
+        with CaptureQueriesContext(connection) as ctx:
+            response = client.post(url, body, format='json')
+        assert response.status_code in (200, 201), response.content[:200]
+        used = len(ctx.captured_queries)
+        detail = '\n'.join(q['sql'][:160] for q in ctx.captured_queries)
+        assert used <= limit, f'{label} fez {used} consultas (limite {limit}):\n{detail}'
+        return response
+
+    msg = measure(bia, f'/api/chat/{match.id}/dates/', {'place': 'Parque', 'starts_at': when}, 9, 'propor encontro').data
+    measure(caio, f'/api/chat/{match.id}/dates/{msg["message"]["id"]}/', {'action': 'accept'}, 7, 'topar encontro')
+    measure(bia, f'/api/chat/{match.id}/pair-question/', {'answer': 'Pastel.'}, 7, 'pergunta a dois')

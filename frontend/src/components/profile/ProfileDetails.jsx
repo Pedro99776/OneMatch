@@ -138,7 +138,7 @@ function PromptCard({ prompt, onCommentLike, onLikePrompt }) {
  * Com `onCommentLike`, cada foto e resposta ganha o botão de curtir com comentário.
  * Com `onLikePrompt`, dois toques numa resposta curtem e abrem o comentário.
  */
-export default function ProfileDetails({ profile, onCommentLike = null, onLikePrompt = null, showHero = true, className = '' }) {
+export default function ProfileDetails({ profile, onCommentLike = null, onLikePrompt = null, showHero = true, afterHero = null, className = '' }) {
   const photos = profile.photos || [];
   const primary = primaryPhotoOf(profile);
   const extraPhotos = photos.filter((p) => p !== primary);
@@ -175,6 +175,7 @@ export default function ProfileDetails({ profile, onCommentLike = null, onLikePr
   return (
     <div className={className}>
       {showHero && <ProfileHero profile={profile} onCommentLike={onCommentLike} />}
+      {afterHero}
 
       {(profile.bio || vitals.length > 0) && (
         <div className="px-5 sm:px-6 pt-6 space-y-5">
