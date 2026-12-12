@@ -14,6 +14,7 @@ import ProfileSetupPage from './pages/ProfileSetupPage';
 import DiscoveryPage from './pages/DiscoveryPage';
 import ChatPage from './pages/ChatPage';
 import ProfilePage from './pages/ProfilePage';
+import LikesPage from './pages/LikesPage';
 
 function BackButtonHandler() {
   const navigate = useNavigate();
@@ -88,6 +89,14 @@ export default function App() {
               element={
                 <ProtectedRoute>
                   <DiscoveryPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/likes"
+              element={
+                <ProtectedRoute>
+                  <LikesPage />
                 </ProtectedRoute>
               }
             />

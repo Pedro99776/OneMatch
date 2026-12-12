@@ -78,3 +78,18 @@ class Pass(models.Model):
         unique_together = ('from_user', 'to_user')
         verbose_name = 'Pass'
         verbose_name_plural = 'Passes'
+
+
+class LikeReveal(models.Model):
+    """
+    Curtida recebida liberada de graça: uma por dia, a mais antiga ainda
+    escondida. Guardada para a escolha do dia não mudar ao recarregar e para
+    a curtida continuar visível nos dias seguintes.
+    """
+    user = models.ForeignKey(CustomUser, on_delete=models.CASCADE, related_name='like_reveals')
+    like = models.OneToOneField(Like, on_delete=models.CASCADE, related_name='reveal')
+    revealed_on = models.DateField(db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['user', 'revealed_on'])]

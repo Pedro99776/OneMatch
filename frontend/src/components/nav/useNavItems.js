@@ -1,5 +1,5 @@
 import { useEffect, useReducer } from 'react';
-import { Search, MessageCircle, User } from 'lucide-react';
+import { Search, Heart, MessageCircle, User } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { chatCache, prefetchChat, useChatUnread } from '../../services/chatCache';
 
@@ -96,6 +96,11 @@ export function useNavItems() {
       lockedReason: partner?.name
         ? `Explorar fica pausado enquanto você conversa com ${partner.name}. Ele volta quando o match terminar.`
         : 'Explorar fica pausado enquanto você tem um match ativo. Ele volta quando o match terminar.',
+    },
+    {
+      to: '/likes',
+      icon: Heart,
+      label: 'Curtidas',
     },
     {
       to: '/chat',

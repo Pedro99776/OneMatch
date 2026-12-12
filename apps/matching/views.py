@@ -7,8 +7,9 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from .models import Match, Pass
+from .likes import received_likes, sent_likes
 from .serializers import EndedMatchSerializer, MatchSerializer
-from .services import MatchService, expire_due_match_for, load_current_match
+from .services import MatchService, load_current_match
 
 User = get_user_model()
 
@@ -21,7 +22,7 @@ def _get_target(request):
     if not to_user_id:
         return None, Response({"error": "to_user_id é obrigatório."}, status=status.HTTP_400_BAD_REQUEST)
     try:
-        to_user = User.objects.select_related('profile').get(id=to_user_id)
+        to_user = User.objects.get(id=to_user_id)
     except (User.DoesNotExist, ValueError, TypeError):
         return None, Response({"error": "Usuário não encontrado."}, status=status.HTTP_404_NOT_FOUND)
     if request.user == to_user:
@@ -39,9 +40,7 @@ class GiveLikeView(APIView):
         if error:
             return error
 
-        # Um match vencido não pode impedir novos likes
-        expire_due_match_for(request.user)
-
+        # Match vencido: o process_like confere o prazo (só de quem tem match)
         result = MatchService.process_like(
             request.user, to_user,
             is_super_like=bool(request.data.get('is_super_like', False)),
@@ -132,3 +131,19 @@ class PassView(APIView):
         if not created:
             Pass.objects.filter(from_user=request.user, to_user=to_user).update(created_at=timezone.now())
         return Response({"success": True}, status=status.HTTP_200_OK)
+
+
+class ReceivedLikesView(APIView):
+    """Curtidas recebidas: destaques e com mensagem sempre; das outras, uma por dia."""
+    permission_classes = (permissions.IsAuthenticated,)
+
+    def get(self, request, *args, **kwargs):
+        return Response(received_likes(request.user, request))
+
+
+class SentLikesView(APIView):
+    """Curtidas enviadas que ainda esperam resposta."""
+    permission_classes = (permissions.IsAuthenticated,)
+
+    def get(self, request, *args, **kwargs):
+        return Response(sent_likes(request.user, request))

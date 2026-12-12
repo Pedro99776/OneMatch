@@ -180,6 +180,8 @@ export const matchingAPI = {
     }),
   givePass: (toUserId) => api.post('/api/matching/pass/', { to_user_id: toUserId }),
   getCurrentMatch: () => api.get('/api/matching/current/'),
+  getReceivedLikes: () => api.get('/api/matching/likes/received/'),
+  getSentLikes: () => api.get('/api/matching/likes/sent/'),
   getLastEndedMatch: () => api.get('/api/matching/last-ended/'),
   unmatch: (matchId, data = {}) => api.post(`/api/matching/${matchId}/unmatch/`, data),
 };

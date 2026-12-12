@@ -1,4 +1,5 @@
 import logging
+import threading
 
 from django.db import transaction
 from django.db.models import OuterRef, Q, Subquery, prefetch_related_objects
@@ -52,34 +53,47 @@ def _today_start():
     return timezone.localtime().replace(hour=0, minute=0, second=0, microsecond=0)
 
 
-def _notify_match_created(match, from_user, to_user):
-    """WebSocket + push. Roda só depois do commit (fora da trava do banco)."""
+def _push_match_created(match_id, pairs):
+    """Push dos dois lados, em segundo plano: o Firebase não segura a resposta do like."""
+    from django.db import connection
+    try:
+        from apps.notifications.services import send_push_to_user
+        push_data = {'type': 'match_created', 'match_id': str(match_id)}
+        for user, other_name in pairs:
+            send_push_to_user(
+                user, 'Novo Match! 💜',
+                f'Você e {other_name or "alguém"} deram match! Comece a conversar agora.',
+                data=push_data,
+            )
+    except Exception as e:
+        logger.warning(f"Falha ao enviar push de match: {e}")
+    finally:
+        connection.close()  # a thread tem a própria conexão
+
+
+def _notify_match_created(match, from_user, to_user, from_name='', to_name=''):
+    """
+    Roda só depois do commit. Quem curtiu já fica sabendo pela resposta do
+    like; o WebSocket vai só para a outra pessoa (cada aviso é uma ida e volta
+    até o Redis). O push vai numa thread para não atrasar a resposta.
+    """
     try:
         from asgiref.sync import async_to_sync
         from channels.layers import get_channel_layer
         channel_layer = get_channel_layer()
         if channel_layer:
-            notification = {
+            async_to_sync(channel_layer.group_send)(f'user_notifications_{to_user.id}', {
                 'type': 'notification_message',
                 'message': {'type': 'match_created', 'match_id': match.id},
-            }
-            for user in (from_user, to_user):
-                async_to_sync(channel_layer.group_send)(f'user_notifications_{user.id}', notification)
+            })
     except Exception as e:
         logger.warning(f"Falha ao notificar match via WebSocket: {e}")
 
-    try:
-        from apps.notifications.services import send_push_to_user
-        push_data = {'type': 'match_created', 'match_id': str(match.id)}
-        for user, other in ((from_user, to_user), (to_user, from_user)):
-            other_name = other.profile.display_name or 'alguém'
-            send_push_to_user(
-                user, 'Novo Match! 💜',
-                f'Você e {other_name} deram match! Comece a conversar agora.',
-                data=push_data,
-            )
-    except Exception as e:
-        logger.warning(f"Falha ao enviar push de match: {e}")
+    threading.Thread(
+        target=_push_match_created,
+        args=(match.id, ((from_user, to_name), (to_user, from_name))),
+        daemon=True,
+    ).start()
 
 
 class MatchService:
@@ -144,6 +158,22 @@ class MatchService:
                     "is_match": False,
                 }
 
+            # Prazo do match vencido não pode impedir o like (só olha quem tem match)
+            if from_profile.has_active_match or to_profile.has_active_match:
+                for profile in (from_profile, to_profile):
+                    if profile.has_active_match:
+                        current = MatchService.get_active_match(profile.user)
+                        if current and expire_match_if_due(current):
+                            profile.refresh_from_db(fields=['has_active_match'])
+                can_like = MatchService.can_user_like(from_user, from_profile)
+                if not can_like['allowed']:
+                    return {
+                        "success": False,
+                        "message": can_like['reason'],
+                        "code": can_like['code'],
+                        "is_match": False,
+                    }
+
             if to_profile.has_active_match or not is_eligible_target(from_profile, to_profile):
                 return dict(TARGET_UNAVAILABLE)
 
@@ -155,13 +185,28 @@ class MatchService:
                 'created_at': timezone.now(),
             }
 
-            mutual_like = Like.objects.filter(from_user=to_user, to_user=from_user, is_active=True).first()
+            # As duas direções numa consulta só (cada consulta atravessa o continente)
+            pair = {
+                lk.from_user_id: lk
+                for lk in Like.objects.filter(
+                    Q(from_user=to_user, to_user=from_user) | Q(from_user=from_user, to_user=to_user)
+                )
+            }
+            mutual_like = pair.get(to_user.id)
+            if mutual_like and not mutual_like.is_active:
+                mutual_like = None
+
+            def save_my_like(active):
+                mine = pair.get(from_user.id)
+                if mine is None:
+                    return Like.objects.create(from_user=from_user, to_user=to_user, is_active=active, **like_defaults)
+                for field, value in {**like_defaults, 'is_active': active}.items():
+                    setattr(mine, field, value)
+                mine.save(update_fields=[*like_defaults, 'is_active'])
+                return mine
 
             if not mutual_like:
-                Like.objects.update_or_create(
-                    from_user=from_user, to_user=to_user,
-                    defaults={**like_defaults, 'is_active': True},
-                )
+                save_my_like(active=True)
                 return {"success": True, "message": "Like enviado com sucesso.", "is_match": False}
 
             # É UM MATCH!
@@ -170,15 +215,13 @@ class MatchService:
 
             mutual_like.is_active = False
             mutual_like.save(update_fields=['is_active'])
-            my_like, _ = Like.objects.update_or_create(
-                from_user=from_user, to_user=to_user,
-                defaults={**like_defaults, 'is_active': False},
-            )
+            my_like = save_my_like(active=False)
 
             conversation = Conversation.objects.create(match=match)
             _open_conversation_with_like_comments(conversation, [mutual_like, my_like])
 
-            transaction.on_commit(lambda: _notify_match_created(match, from_user, to_user))
+            names = (from_profile.display_name, to_profile.display_name)
+            transaction.on_commit(lambda: _notify_match_created(match, from_user, to_user, *names))
 
         return {
             "success": True,

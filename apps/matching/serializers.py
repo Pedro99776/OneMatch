@@ -28,6 +28,24 @@ def activity_status(last_active_at):
     return 'away'
 
 
+def active_minutes_ago(last_active_at):
+    """
+    Há quantos minutos a pessoa usou o app, arredondado para não expor o
+    horário exato: de 5 em 5 minutos na primeira hora, depois em horas cheias.
+    None depois de 24 h (aparece só "Offline").
+    """
+    if not last_active_at:
+        return None
+    minutes = int((timezone.now() - last_active_at).total_seconds() // 60)
+    if minutes > 24 * 60:
+        return None
+    if minutes < 5:
+        return max(1, minutes)
+    if minutes < 60:
+        return minutes // 5 * 5
+    return minutes // 60 * 60
+
+
 class PartnerProfileSerializer(serializers.ModelSerializer):
     """Perfil do parceiro no match — exposto para o frontend."""
     photos = ProfilePhotoSerializer(many=True, read_only=True)
@@ -36,12 +54,13 @@ class PartnerProfileSerializer(serializers.ModelSerializer):
     age = serializers.SerializerMethodField()
     is_verified = serializers.BooleanField(source='user.is_verified', read_only=True)
     activity_status = serializers.SerializerMethodField()
+    active_minutes_ago = serializers.SerializerMethodField()
 
     class Meta:
         model = Profile
         fields = (
             'id', 'user_id', 'display_name', 'bio', 'gender', 'looking_for', 'city', 'state',
-            'photos', 'prompts', 'age', 'is_verified', 'activity_status',
+            'photos', 'prompts', 'age', 'is_verified', 'activity_status', 'active_minutes_ago',
             'height_cm', 'education', 'university', 'job_title', 'company',
             'religion', 'politics', 'children',
         )
@@ -51,6 +70,9 @@ class PartnerProfileSerializer(serializers.ModelSerializer):
 
     def get_activity_status(self, obj):
         return activity_status(obj.last_active_at)
+
+    def get_active_minutes_ago(self, obj):
+        return active_minutes_ago(obj.last_active_at)
 
 
 class MatchSerializer(serializers.ModelSerializer):

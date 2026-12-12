@@ -37,6 +37,7 @@ let cacheEpoch = 0; // muda a cada logout: respostas antigas são descartadas
 // Só a busca mais recente do feed vale: uma resposta atrasada trocaria a pilha
 // embaixo do dedo da pessoa (o toque iria para outro perfil)
 let feedSeq = 0;
+const SKIPPED = Symbol('fila descartada');
 
 // O Explorar estava pausado por um match (sobrevive à troca de tela):
 // quando o match acaba, a volta é avisada uma vez
@@ -123,6 +124,16 @@ export default function DiscoveryPage() {
 
   const isDesktop = useMediaQuery('(min-width: 1024px)');
   const animatingRef = useRef(false);
+  // Curtidas e passadas vão ao servidor uma de cada vez. Se uma curtida virar
+  // match, o que estava na fila nem é enviado: ninguém curte outra pessoa
+  // enquanto a cena do match está chegando.
+  const actionChainRef = useRef(Promise.resolve());
+  const matchedRef = useRef(false);
+  const enqueue = (send) => {
+    const run = actionChainRef.current.then(() => (matchedRef.current ? SKIPPED : send()));
+    actionChainRef.current = run.catch(() => {});
+    return run;
+  };
   const exitTimerRef = useRef(null);
   const profilesRef = useRef(profiles);
   profilesRef.current = profiles;
@@ -301,6 +312,7 @@ export default function DiscoveryPage() {
       const resp = await matchingAPI.getCurrentMatch();
       const m = resp.status === 200 ? resp.data : null;
       if (m?.id) {
+        matchedRef.current = true;
         setMatchLocked(true);
         setShowMatch({ profile: m.user_1_id === myId ? m.profile_user_2 : m.profile_user_1, comment: null });
       }
@@ -347,9 +359,9 @@ export default function DiscoveryPage() {
   };
 
   /**
-   * Like otimista: o card avança na hora e o servidor confirma em segundo plano.
-   * O servidor é quem garante o Match Único (trava no banco); aqui só travamos
-   * os botões quando o match chega.
+   * Like otimista: o card avança e a bolinha apaga na hora; o servidor confirma
+   * em segundo plano, na fila (ver enqueue). O servidor garante o Match Único
+   * (trava no banco); a fila garante que nada sai depois de um match.
    */
   const handleLike = async (isSuperLike = false, comment = null, target = currentProfile) => {
     if (!target || matchLocked || limitReached || animatingRef.current) return;
@@ -357,13 +369,19 @@ export default function DiscoveryPage() {
     const likedProfile = target;
     // Destaque sobe; like normal vai para a direita
     advance(isSuperLike ? 'up' : 'right');
-    // A bolinha apaga no toque; se o servidor recusar, volta
-    const usedBefore = likesUsedToday(myId);
-    countLikes(usedBefore + 1);
+    // A bolinha apaga no toque; se a curtida não valer, volta
+    countLikes(likesUsedToday(myId) + 1);
+    const giveBack = () => countLikes(Math.max(0, likesUsedToday(myId) - 1));
 
     try {
-      const { data } = await matchingAPI.giveLike(likedProfile.user_id, isSuperLike, comment);
+      const result = await enqueue(() => matchingAPI.giveLike(likedProfile.user_id, isSuperLike, comment));
+      if (result === SKIPPED) {
+        giveBack(); // veio um match antes: esta curtida nunca saiu
+        return;
+      }
+      const { data } = result;
       if (data.is_match) {
+        matchedRef.current = true;
         setMatchLocked(true);
         lastMatchRef.current = likedProfile;
         setShowMatch({ profile: likedProfile, comment });
@@ -371,8 +389,9 @@ export default function DiscoveryPage() {
       }
     } catch (err) {
       const code = err.response?.data?.code;
-      if (code !== 'daily_limit') countLikes(usedBefore); // o like não valeu
+      if (code !== 'daily_limit') giveBack(); // o like não valeu
       if (code === 'has_active_match') {
+        matchedRef.current = true;
         setMatchLocked(true);
         await loadProfile();
         navigate('/chat');
@@ -398,7 +417,8 @@ export default function DiscoveryPage() {
   const handlePass = () => {
     if (!currentProfile || matchLocked || animatingRef.current) return;
     animatingRef.current = true;
-    matchingAPI.givePass(currentProfile.user_id).catch(() => {});
+    const passedId = currentProfile.user_id;
+    enqueue(() => matchingAPI.givePass(passedId)).catch(() => {});
     advance('left');
   };
 

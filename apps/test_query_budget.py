@@ -23,6 +23,8 @@ BUDGETS = [
     ('/api/discover/feed/', 'ana', 10),
     ('/api/matching/current/', 'bia', 4),
     ('/api/chat/current/', 'bia', 6),
+    ('/api/matching/likes/received/', 'lucas', 9),
+    ('/api/matching/likes/sent/', 'marina', 6),
 ]
 
 
@@ -74,3 +76,19 @@ def test_feed_queries_do_not_grow_with_profiles(people, make_user, image_file):
 
     assert shown_after > shown_before, 'os perfis novos deveriam aparecer no feed'
     assert many == few, f'o feed fez {few} consultas com {shown_before} perfis e {many} com {shown_after}'
+
+
+@pytest.mark.django_db(transaction=True)
+def test_like_query_budget():
+    """Curtir e dar match: a pessoa espera essa resposta para ver a cena do match."""
+    people = create_e2e_data()
+    client = _client(people['lucas'])
+    with CaptureQueriesContext(connection) as ctx:
+        response = client.post('/api/matching/like/', {'to_user_id': people['ana'].id}, format='json')
+    assert response.status_code == 200 and not response.data['is_match']
+    assert len(ctx.captured_queries) <= 10, f'curtir fez {len(ctx.captured_queries)} consultas (limite 10)'
+
+    with CaptureQueriesContext(connection) as ctx:
+        response = client.post('/api/matching/like/', {'to_user_id': people['marina'].id}, format='json')
+    assert response.data['is_match']
+    assert len(ctx.captured_queries) <= 14, f'dar match fez {len(ctx.captured_queries)} consultas (limite 14)'

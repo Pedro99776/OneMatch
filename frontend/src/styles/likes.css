@@ -1,0 +1,30 @@
+/* Aba Curtidas */
+
+/* Curtida escondida: um borrão em framboesa e vinho, sem nada da pessoa */
+.likes-locked {
+  background:
+    radial-gradient(60% 50% at 30% 30%, rgb(var(--act-400) / 0.85), transparent 70%),
+    radial-gradient(55% 45% at 70% 65%, rgb(var(--act-600) / 0.9), transparent 70%),
+    radial-gradient(50% 40% at 40% 85%, rgb(var(--act-300) / 0.6), transparent 70%),
+    rgb(var(--act-900));
+}
+.likes-locked::before {
+  content: '';
+  position: absolute;
+  inset: -20%;
+  background: inherit;
+  filter: blur(18px) saturate(1.2);
+}
+
+.likes-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.2rem 0.55rem;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #fff;
+  background: rgb(0 0 0 / 0.4);
+  backdrop-filter: blur(6px);
+}

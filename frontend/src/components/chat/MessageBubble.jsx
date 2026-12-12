@@ -22,7 +22,7 @@ function formatTime(isoString) {
  */
 export default function MessageBubble({
   msg, isMine, isFirstInGroup, isLastInGroup, myId, readBy = null, animate = false,
-  onReact, onRetry, canReact,
+  onReact, onRetry, canReact, origin = null,
 }) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const pressTimer = useRef(null);
@@ -73,7 +73,7 @@ export default function MessageBubble({
 
   return (
     <div className={`flex ${isMine ? 'justify-end' : 'justify-start'} ${isLastInGroup || reactionList.length || readBy ? 'mb-3' : 'mb-0.5'} ${enter}`}>
-      <div className={`relative max-w-[78%] flex flex-col ${isMine ? 'items-end' : 'items-start'} ${msg.status === 'pending' ? 'opacity-60' : ''}`}>
+      <div className={`relative ${isLikeComment ? 'max-w-[85%]' : 'max-w-[78%]'} flex flex-col ${isMine ? 'items-end' : 'items-start'} ${msg.status === 'pending' ? 'opacity-60' : ''}`}>
         <div
           role="button"
           tabIndex={0}
@@ -84,10 +84,12 @@ export default function MessageBubble({
           onContextMenu={(e) => { e.preventDefault(); openPicker(); }}
           onDoubleClick={openPicker}
           onClick={() => msg.status === 'failed' && onRetry?.(msg)}
-          className={`px-4 py-2.5 select-text whitespace-pre-wrap break-words ${type} ${shape} ${colors} ${
+          className={`${isLikeComment ? 'px-4 pt-3 pb-3.5' : 'px-4 py-2.5'} select-text whitespace-pre-wrap break-words ${type} ${shape} ${colors} ${
             msg.status === 'failed' ? 'ring-2 ring-red-500/70 cursor-pointer' : ''
           }`}
         >
+          {/* Comentário da curtida: o que foi curtido vem dentro do mesmo balão */}
+          {isLikeComment && origin}
           {msg.content}
         </div>
 

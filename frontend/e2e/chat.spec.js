@@ -36,7 +36,23 @@ test('mensagem, digitando e presença chegam ao vivo', async ({ page, browser },
     await caio.context.close();
   }
   // Presença: quando o Caio sai, a Bia vê em poucos segundos
-  await expect(page.getByText('Online há pouco')).toBeVisible({ timeout: 8_000 });
+  await expect(page.getByText('Online há 1 minuto')).toBeVisible({ timeout: 8_000 });
+});
+
+test.describe('no computador', () => {
+  test.use({ viewport: { width: 1280, height: 800 }, isMobile: false, hasTouch: false });
+
+  test('o perfil fica escondido e abre ao clicar no nome', async ({ page }) => {
+    await signIn(page, 'bia');
+    await page.goto('/chat');
+    await expect(page.getByText('Curiosidade é tudo!')).toBeVisible();
+    const panel = page.getByRole('complementary', { name: 'Perfil de Caio' });
+    await expect(panel).toHaveCount(0);
+    await page.getByRole('heading', { name: 'Caio', level: 2 }).click();
+    await expect(panel).toBeVisible();
+    await page.getByRole('button', { name: 'Esconder perfil' }).click();
+    await expect(panel).toHaveCount(0);
+  });
 });
 
 test('encerrar o match devolve o Explorar para os dois', async ({ page, browser }, testInfo) => {

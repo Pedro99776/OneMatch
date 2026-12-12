@@ -9,6 +9,7 @@ Estado criado (senha de todas: e2e-senha):
 - ana@e2e.local     mulher, busca homens; aparece no feed do Lucas
 - lucas@e2e.local   homem, busca mulheres; ninguém curtiu ele ainda, exceto a Marina
 - marina@e2e.local  mulher; já curtiu o Lucas com comentário (curtir de volta dá match)
+- julia@e2e.local   mulher, busca homens; sem curtidas
 - bia@e2e.local e caio@e2e.local  em um match ativo, com conversa aberta
 - pausada@e2e.local perfil pausado (não aparece para ninguém)
 Os números de quem curte e passa são fixos para os testes poderem contar com eles.
@@ -43,6 +44,9 @@ PEOPLE = [
     ('marina', 'Marina', 'F', 'M', 27, 'Ilustradora', [('#5a1530', '#c2457a'), ('#45233d', '#a06a96')], [
         ('Uma curiosidade sobre mim...', 'Desenho pessoas desconhecidas no parque.'),
         ('Minha comida favorita é...', 'Pastel de feira com caldo de cana.'),
+    ]),
+    ('julia', 'Júlia', 'F', 'M', 33, 'Médica', [('#2d1b4e', '#8a63c9')], [
+        ('Se eu pudesse viajar para qualquer lugar...', 'Japão, na época das cerejeiras.'),
     ]),
     ('bia', 'Bia', 'F', 'M', 26, 'Professora', [('#4a2a12', '#c98a4b')], [
         ('Estou procurando alguém que...', 'Goste de caminhar sem destino.'),

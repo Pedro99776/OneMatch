@@ -1,7 +1,8 @@
 /**
- * De onde a conversa começou: a resposta (ou foto) que foi curtida, logo
- * acima do comentário de quem curtiu. O `context` da mensagem diz o alvo
- * ("prompt:<id>" ou "photo:<id>") e o alvo é sempre de quem recebeu a curtida.
+ * De onde a conversa começou: a resposta (ou foto) que foi curtida. Aparece
+ * dentro do balão do comentário de quem curtiu, como uma citação. O `context`
+ * da mensagem diz o alvo ("prompt:<id>" ou "photo:<id>"), e o alvo é sempre
+ * de quem recebeu a curtida.
  */
 export function resolveOrigin(msg, { myId, me, other }) {
   const [type, rawId] = (msg?.context || '').split(':');
@@ -22,31 +23,33 @@ export function resolveOrigin(msg, { myId, me, other }) {
 // Resposta ou foto apagada depois da curtida: fica só a frase
 function headline({ mine, owner, prompt, photo }, otherName) {
   const ownerName = owner?.display_name || 'seu match';
-  if (prompt) return mine ? `Você curtiu esta resposta de ${ownerName}` : `${otherName} curtiu sua resposta`;
-  if (photo) return mine ? `Você curtiu esta foto de ${ownerName}` : `${otherName} curtiu sua foto`;
+  if (prompt) return mine ? `Você curtiu a resposta de ${ownerName}` : `${otherName} curtiu sua resposta`;
+  if (photo) return mine ? `Você curtiu a foto de ${ownerName}` : `${otherName} curtiu sua foto`;
   return mine ? 'Você comentou ao curtir' : `${otherName} comentou ao curtir`;
 }
 
-export default function OriginCard({ msg, myId, me, other }) {
+/** Cabeçalho e citação, para ir dentro do balão do comentário. */
+export default function OriginQuote({ msg, myId, me, other }) {
   const origin = resolveOrigin(msg, { myId, me, other });
-  const otherName = other?.display_name || 'Seu match';
-  const label = headline(origin, otherName);
+  const label = headline(origin, other?.display_name || 'Seu match');
+  // No balão framboesa (meu) a citação clareia; no balão neutro, escurece
+  const tone = origin.mine
+    ? { label: 'text-white/75', quote: 'bg-black/15', question: 'text-white/70', answer: 'text-white' }
+    : { label: 'text-gray-400', quote: 'bg-canvas/50', question: 'text-gray-400', answer: 'text-gray-100' };
 
   return (
-    <figure className="mx-auto mt-2 mb-3 w-full max-w-[85%] animate-msg-in">
-      <figcaption className="text-xs font-semibold text-gray-400 text-center mb-2">{label}</figcaption>
+    <figure className="mb-2.5 font-body whitespace-normal">
+      <figcaption className={`text-xs font-semibold mb-2 ${tone.label}`}>{label}</figcaption>
 
       {origin.prompt && (
-        <div className="bg-soft rounded-2xl px-5 py-4">
-          <p className="text-xs font-semibold text-gray-400 mb-1.5">{origin.prompt.question}</p>
-          <p className="font-heading text-lg leading-snug text-gray-100 whitespace-pre-wrap break-words">
-            {origin.prompt.answer}
-          </p>
-        </div>
+        <blockquote className={`rounded-2xl px-3.5 py-2.5 ${tone.quote}`}>
+          <p className={`text-[11px] font-semibold mb-0.5 ${tone.question}`}>{origin.prompt.question}</p>
+          <p className={`text-sm leading-snug whitespace-pre-wrap break-words ${tone.answer}`}>{origin.prompt.answer}</p>
+        </blockquote>
       )}
 
       {origin.photo && (
-        <div className="mx-auto w-40 aspect-[4/5] rounded-2xl overflow-hidden bg-surface-2">
+        <div className="w-28 aspect-[4/5] rounded-xl overflow-hidden bg-surface-2">
           <img
             src={origin.photo.image}
             alt={origin.mine ? `Foto de ${origin.owner?.display_name || 'seu match'}` : 'Sua foto'}

@@ -38,6 +38,7 @@ O comando `seed_e2e` cria as contas (senha `e2e-senha`):
 | ana@e2e.local | Mulher, busca homens; vê o Lucas no feed |
 | lucas@e2e.local | A Marina já curtiu ele: curtir a Marina dá match |
 | marina@e2e.local | Curtiu o Lucas com comentário |
+| julia@e2e.local | Mulher, busca homens; sem curtidas (mais um card no feed do Lucas) |
 | bia@e2e.local, caio@e2e.local | Já estão num match, com a conversa aberta |
 | pausada@e2e.local | Perfil pausado, não aparece para ninguém |
 
@@ -72,7 +73,7 @@ consulta custa uma ida e volta de ~140 ms: é isso que mais pesa no tempo de res
 Também confere que o feed não faz uma consulta por perfil.
 
 Limites atuais: `/me` 2, `/profile/me` 6, `/discover/feed` 10, `/matching/current` 4,
-`/chat/current` 6. Se uma chamada ficar mais barata, baixe o limite. Se precisar subir, explique no commit.
+`/chat/current` 6, curtidas recebidas 9, enviadas 6, curtir 10, dar match 14. Se uma chamada ficar mais barata, baixe o limite. Se precisar subir, explique no commit.
 
 ## Tempo do servidor real
 

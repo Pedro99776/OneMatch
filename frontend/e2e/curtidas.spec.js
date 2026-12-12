@@ -13,8 +13,10 @@ test('destaque: a bolinha apaga no toque e o card sobe', async ({ page }) => {
   await page.goto('/discover');
   await expect(topCard(page)).toBeVisible();
   // A Marina já curtiu o Lucas (curtir ela dá match): este teste usa a Ana
-  if (/Marina/.test(await topCard(page).getAttribute('aria-label'))) {
+  for (let i = 0; i < 3 && !/de Ana/.test(await topCard(page).getAttribute('aria-label')); i += 1) {
+    const label = await topCard(page).getAttribute('aria-label');
     await page.getByRole('button', { name: 'Passar', exact: true }).click();
+    await expect(topCard(page)).not.toHaveAttribute('aria-label', label);
   }
   await expectTopCardOf(page, 'Ana');
   await expect(page.getByRole('img', { name: '10 likes restantes hoje' })).toBeVisible();
@@ -46,4 +48,33 @@ test('se o servidor recusar a curtida, a bolinha volta', async ({ page }) => {
   const before = await page.getByRole('img', { name: /likes restantes hoje/ }).getAttribute('aria-label');
   await page.getByRole('button', { name: 'Curtir', exact: true }).click();
   await expect(page.getByRole('img', { name: /likes restantes hoje/ })).toHaveAttribute('aria-label', before);
+});
+
+test('depois de um match, curtidas dadas enquanto ele chegava não são enviadas', async ({ page, request }) => {
+  const users = await resetBackend(request);
+  await signIn(page, 'lucas');
+  const sent = [];
+  await page.route('**/api/matching/like/', async (route) => {
+    sent.push(route.request().postDataJSON().to_user_id);
+    await new Promise((r) => setTimeout(r, 1500)); // servidor lento
+    await route.continue();
+  });
+  // Marina (que já curtiu o Lucas) primeiro, com mais gente depois dela
+  await page.route('**/api/discover/feed/**', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const list = body.results || body;
+    list.sort((x, y) => (x.user_id === users.marina ? -1 : y.user_id === users.marina ? 1 : 0));
+    await route.fulfill({ response, json: body });
+  });
+  await page.goto('/discover');
+  await expectTopCardOf(page, 'Marina');
+  await page.getByRole('button', { name: 'Curtir', exact: true }).click();
+  // Antes de o match chegar, a pessoa ainda tenta curtir o próximo card
+  await expect(topCard(page)).not.toHaveAttribute('aria-label', /Marina/);
+  await page.getByRole('button', { name: 'Curtir', exact: true }).click();
+
+  await expect(page.getByText(/Deu match/)).toBeVisible();
+  await page.waitForTimeout(2000); // tempo de sobra para uma curtida atrasada sair
+  expect(sent).toEqual([users.marina]);
 });

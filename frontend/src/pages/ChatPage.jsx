@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { markExploreUnlocked } from '../components/nav/useNavItems';
 import {
   Send, ArrowLeft, User, MoreVertical, BadgeCheck, UserX, Flag, DoorOpen, Eye, WifiOff,
+  X,
 } from 'lucide-react';
 import { matchingAPI, chatAPI, safetyAPI, profileAPI, apiErrorMessage } from '../services/api';
 import { createReconnectingSocket, fetchWsTicket } from '../services/realtime';
@@ -15,7 +16,7 @@ import ProfilePreviewModal from '../components/profile/ProfilePreviewModal';
 import ProfileDetails from '../components/profile/ProfileDetails';
 import NavSidebar from '../components/NavSidebar';
 import MessageBubble from '../components/chat/MessageBubble';
-import OriginCard from '../components/chat/OriginCard';
+import OriginQuote from '../components/chat/OriginCard';
 import DeadlineRing from '../components/chat/DeadlineRing';
 import TypingDots from '../components/chat/TypingDots';
 import UnmatchModal from '../components/chat/UnmatchModal';
@@ -50,12 +51,16 @@ function formatDateSeparator(isoString) {
   return d.toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
 }
 
-const ACTIVITY_LABEL = {
-  online: 'Online agora',
-  left: 'Online há pouco',
-  recent: 'Esteve online hoje',
-  away: 'Offline',
-};
+/** "Online há 5 minutos", "Online há 2 horas". */
+function onlineAgo(minutes) {
+  if (minutes == null) return 'Offline';
+  if (minutes < 60) {
+    const m = Math.max(1, Math.floor(minutes));
+    return `Online há ${m} ${m === 1 ? 'minuto' : 'minutos'}`;
+  }
+  const h = Math.floor(minutes / 60);
+  return `Online há ${h} ${h === 1 ? 'hora' : 'horas'}`;
+}
 
 function formatRemaining(ms) {
   if (ms <= 0) return 'menos de 1 minuto';
@@ -150,11 +155,15 @@ export default function ChatPage() {
   const [isOtherTyping, setIsOtherTyping] = useState(false);
   // Presença ao vivo pelo socket: true na conversa, false saiu, null ainda sem aviso
   const [otherPresent, setOtherPresent] = useState(null);
+  // Quando a outra pessoa saiu do chat (aviso ao vivo), para o "Online há x minutos"
+  const [leftAt, setLeftAt] = useState(null);
   const [connected, setConnected] = useState(true);
   const [now, setNow] = useState(Date.now());
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
+  // Computador: o perfil fica escondido e abre ao lado ao clicar no nome
+  const [profilePanel, setProfilePanel] = useState(false);
   const [showUnmatch, setShowUnmatch] = useState(false);
   const [unmatchBusy, setUnmatchBusy] = useState(null); // null | 'end' | 'pause'
   const isDesktop = useIsDesktop();
@@ -281,6 +290,7 @@ export default function ChatPage() {
       }
       case 'presence':
         setOtherPresent(!!data.present);
+        setLeftAt(data.present ? null : Date.now());
         if (!data.present) setIsOtherTyping(false);
         break;
       case 'typing':
@@ -555,8 +565,8 @@ export default function ChatPage() {
   };
 
   const openProfile = () => {
-    // No computador o perfil já está ao lado: só volta ao topo dele
-    if (isDesktop) asideRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    // No computador o perfil abre e fecha ao lado; no celular, numa janela
+    if (isDesktop) setProfilePanel((open) => !open);
     else setShowProfile(true);
   };
 
@@ -612,6 +622,8 @@ export default function ChatPage() {
     ? (match.user_1_id !== myId ? match.profile_user_1 : match.profile_user_2)
     : null;
   const otherPhoto = otherUser?.photos?.find((p) => p.is_primary)?.image || otherUser?.photos?.[0]?.image || null;
+  // Os minutos vêm do servidor na hora em que o match carregou; daí o relógio soma
+  const activityBaseAt = useMemo(() => Date.now(), [otherUser]);
 
   const hasTextMessage = useMemo(() => messages.some((m) => m.kind === 'text' && typeof m.id === 'number'), [messages]);
   const deadline = match?.first_message_deadline && !hasTextMessage ? new Date(match.first_message_deadline).getTime() : null;
@@ -701,16 +713,25 @@ export default function ChatPage() {
       </span>
     );
   } else {
-    subtitle = <span className="text-xs text-gray-500">{ACTIVITY_LABEL[activity] || (isDesktop ? '' : 'Toque para ver o perfil')}</span>;
+    let label = '';
+    if (activity === 'online') label = 'Online agora';
+    else if (activity === 'left') label = onlineAgo(leftAt ? (now - leftAt) / 60000 : 1);
+    else if (activity === 'recent' && otherUser?.active_minutes_ago != null) {
+      label = onlineAgo(otherUser.active_minutes_ago + Math.max(0, now - activityBaseAt) / 60000);
+    } else if (activity) label = 'Offline';
+    subtitle = <span className="text-xs text-gray-500">{label || (isDesktop ? 'Clique para ver o perfil' : 'Toque para ver o perfil')}</span>;
   }
 
   return (
     <div className="h-dvh bg-canvas flex overflow-hidden">
       <NavSidebar />
       <div className="flex-1 min-w-0 flex">
-        {/* No computador, a conversa fica numa coluna central e o perfil ao lado */}
+        {/* No computador: com o perfil aberto, a conversa fica numa coluna central e o
+            perfil ao lado; com ele escondido, a conversa ocupa a tela toda */}
         <div className="flex-1 min-w-0 flex justify-center md:bg-surface-sunken">
-          <div className="h-full w-full md:max-w-[760px] flex flex-col bg-canvas md:border-x md:border-line/10 relative">
+          <div className={`h-full w-full flex flex-col bg-canvas relative ${
+            profilePanel ? 'md:max-w-[760px] md:border-x md:border-line/10' : ''
+          }`}>
             {/* Cabeçalho */}
             <header
               className="flex items-center gap-3 px-4 pb-3 bg-canvas border-b border-line/10 flex-shrink-0 relative z-30"
@@ -724,6 +745,8 @@ export default function ChatPage() {
                 type="button"
                 className="flex items-center gap-3 flex-1 min-w-0 text-left hover:bg-fg/5 rounded-2xl p-1 transition-colors"
                 onClick={openProfile}
+                aria-expanded={isDesktop ? profilePanel : undefined}
+                title={isDesktop ? (profilePanel ? 'Esconder perfil' : 'Ver perfil') : undefined}
               >
                 {deadline ? (
                   <DeadlineRing remainingMs={remaining} totalMs={deadlineTotal} size={48}>
@@ -752,9 +775,11 @@ export default function ChatPage() {
                   <>
                     <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} />
                     <div className="absolute right-0 top-full mt-2 z-50 w-56 bg-surface border border-line/15 rounded-2xl p-1.5 shadow-soft animate-fade-swap" role="menu">
-                      {!isDesktop && (
-                        <MenuItem icon={Eye} label="Ver perfil" onClick={() => { setMenuOpen(false); setShowProfile(true); }} />
-                      )}
+                      <MenuItem
+                        icon={Eye}
+                        label={isDesktop && profilePanel ? 'Esconder perfil' : 'Ver perfil'}
+                        onClick={() => { setMenuOpen(false); openProfile(); }}
+                      />
                       <MenuItem icon={DoorOpen} label="Encerrar match" onClick={() => { setMenuOpen(false); setShowUnmatch(true); }} />
                       <div className="h-px bg-line/10 my-1" />
                       <MenuItem icon={UserX} label="Bloquear" danger onClick={() => { setMenuOpen(false); setConfirmBlock(true); }} />
@@ -827,10 +852,6 @@ export default function ChatPage() {
                         <div className="flex-1 h-px bg-line/10" />
                       </div>
                     )}
-                    {/* Origem da conversa: o que foi curtido, logo acima do comentário */}
-                    {msg.kind === 'like_comment' && (
-                      <OriginCard msg={msg} myId={myId} me={profile} other={otherUser} />
-                    )}
                     <MessageBubble
                       msg={msg}
                       isMine={isMine}
@@ -842,6 +863,9 @@ export default function ChatPage() {
                       canReact={connected}
                       onReact={react}
                       onRetry={retryMessage}
+                      origin={msg.kind === 'like_comment'
+                        ? <OriginQuote msg={msg} myId={myId} me={profile} other={otherUser} />
+                        : null}
                     />
                   </div>
                 );
@@ -908,14 +932,27 @@ export default function ChatPage() {
           </div>
         </div>
 
-        {/* Computador: perfil do match fixo à direita, no lugar da janela */}
-        {isDesktop && otherUser && (
+        {/* Computador: perfil do match à direita, só quando aberto */}
+        {isDesktop && otherUser && profilePanel && (
           <aside
             ref={asideRef}
-            className="w-[340px] xl:w-[400px] flex-shrink-0 h-full overflow-y-auto hide-scrollbar border-l border-line/10 bg-canvas pb-10"
+            className="relative w-[340px] xl:w-[400px] flex-shrink-0 h-full overflow-y-auto hide-scrollbar border-l border-line/10 bg-canvas pb-10 animate-fade-swap"
             aria-label={`Perfil de ${otherName}`}
           >
-            <ProfileDetails profile={otherUser} />
+            <div className="sticky top-0 z-10 flex justify-end p-3 pointer-events-none">
+              <button
+                type="button"
+                onClick={() => setProfilePanel(false)}
+                className="pointer-events-auto w-9 h-9 rounded-full bg-canvas/80 backdrop-blur border border-line/15 flex items-center justify-center text-gray-300 hover:text-gray-100 hover:bg-surface-2 transition-colors"
+                aria-label="Esconder perfil"
+                title="Esconder perfil"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="-mt-[60px]">
+              <ProfileDetails profile={otherUser} />
+            </div>
           </aside>
         )}
       </div>

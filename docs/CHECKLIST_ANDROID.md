@@ -32,6 +32,8 @@ Anote a data, o aparelho, a versão do Android e o commit testado.
 - [ ] Toque duplo na foto curte; toque nas laterais troca a foto.
 - [ ] Cena do match: fotos se encontram, o coração se desenha e a vibração acompanha.
 
+- [ ] Aba Curtidas: a curtida escondida aparece borrada; curtir de volta abre a cena do match na hora.
+
 ## 4. Chat
 - [ ] Notificação push de mensagem chega com o app fechado; tocar abre o chat.
 - [ ] Segurar uma mensagem abre as reações (e vibra).
